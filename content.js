@@ -37,6 +37,11 @@ async function clickAndWait(selector, waitTime = 1000) {
   await new Promise(resolve => setTimeout(resolve, waitTime));
 }
 
+// Utility: Get random delay between 1-4 seconds
+function getRandomDelay() {
+  return Math.floor(Math.random() * 3000) + 1000; // 1000-4000ms
+}
+
 // Continue automation after page load
 async function continueAutomation(targetCount, delayMs) {
   console.log("Continuing automation after page load...");
@@ -224,12 +229,43 @@ async function processNextProfile(delayMs) {
     console.log("Total profiles found on page:", profileLinks.length);
 
     if (currentIndex >= profileLinks.length) {
-      console.log("=== END OF PROFILES ON PAGE ===");
+      console.log("=== END OF PROFILES ON CURRENT PAGE ===");
       console.log(`Index ${currentIndex} >= Length ${profileLinks.length}`);
 
-      // In the future: Handle pagination here (next page)
+      // Check for pagination - try to go to next page
+      const paginationArrows = document.querySelectorAll(".pagination__arrow");
 
-      // For now, stop
+      if (paginationArrows.length >= 3) {
+        const nextButton = paginationArrows[2]; // Index 2 is "next page"
+
+        if (nextButton && !nextButton.hasAttribute("disabled")) {
+          console.log("📄 Next page available - clicking next button...");
+
+          // Reset profile index for new page and get delayMs
+          const delayMs = result.delayMs || 1000;
+          chrome.storage.local.set({ currentProfileIndex: 0 }, async () => {
+            nextButton.click();
+            console.log("✓ Clicked next page button");
+
+            // Wait for new page content to load (AJAX, not full page reload)
+            console.log("Waiting for new page profiles to load...");
+            await new Promise(resolve => setTimeout(resolve, 3000));
+
+            // Manually call processNextProfile to continue on new page
+            console.log("Resuming profile processing on new page...");
+            processNextProfile(delayMs);
+          });
+
+          return;
+        } else {
+          console.log("🏁 Next button is disabled - we're on the last page");
+        }
+      } else {
+        console.log("⚠️ Pagination buttons not found");
+      }
+
+      // No more pages - stop automation
+      console.log("=== AUTOMATION COMPLETE ===");
       isIteratingProfiles = false;
       chrome.storage.local.set({ isIteratingProfiles: false });
 
@@ -243,7 +279,11 @@ async function processNextProfile(delayMs) {
     const profileLink = profileLinks[currentIndex];
     const profileName = profileLink.textContent.trim();
 
-    console.log(`ACTION: Clicking profile ${currentIndex + 1}/${profileLinks.length}: ${profileName}`);
+    // Use random delay
+    const randomDelay = getRandomDelay();
+    console.log(`ACTION: Clicking profile ${currentIndex + 1}/${profileLinks.length}: ${profileName} (delay: ${randomDelay}ms)`);
+
+    await new Promise(resolve => setTimeout(resolve, randomDelay));
 
     // Click the profile - this WILL cause navigation
     profileLink.click();
@@ -257,8 +297,10 @@ async function handleProfileVisit() {
   console.log("Current URL:", window.location.href);
 
   try {
-    // Wait for profile page to fully load
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    // Wait for profile page to fully load with random delay
+    const loadDelay = getRandomDelay();
+    console.log(`Waiting ${loadDelay}ms for profile page to load...`);
+    await new Promise(resolve => setTimeout(resolve, loadDelay));
 
     // Check connection status - three possible states:
     // 1. Connection already requested - has [data-testid="connection-requested"]
@@ -295,6 +337,12 @@ async function handleProfileVisit() {
 
     chrome.storage.local.set({ currentProfileIndex: nextIndex }, async () => {
       console.log(`✓ Storage updated: currentProfileIndex = ${nextIndex}`);
+
+      // Random delay before going back
+      const backDelay = getRandomDelay();
+      console.log(`Waiting ${backDelay}ms before going back...`);
+      await new Promise(resolve => setTimeout(resolve, backDelay));
+
       console.log("ACTION: Calling history.back()...");
       window.history.back();
     });
