@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 600px;
+      width: 450px;
+      color: #333;
+    }
+
+    .container {
+      padding: 20px;
+      height: 100%;
+    }
+
+    .header {
+      background: white;
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 15px;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+      text-align: center;
+    }
+
+    .header h1 {
+      color: #667eea;
+      font-size: 24px;
+      margin-bottom: 5px;
+    }
+
+    .header p {
+      color: #666;
+      font-size: 12px;
+    }
+
+    .stats-container {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+
+    .stat-card {
+      background: white;
+      border-radius: 10px;
+      padding: 15px;
+      text-align: center;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    .stat-card .label {
+      color: #666;
+      font-size: 12px;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .stat-card .value {
+      font-size: 28px;
+      font-weight: bold;
+      color: #667eea;
+    }
+
+    .controls {
+      background: white;
+      border-radius: 10px;
+      padding: 15px;
+      margin-bottom: 15px;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    .controls h3 {
+      color: #333;
+      font-size: 14px;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+    }
+
+    .button-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .btn {
+      padding: 12px 15px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      text-transform: uppercase;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      grid-column: 1 / -1;
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 12px rgba(102, 126, 234, 0.4);
+    }
+
+    .btn-secondary {
+      background: #f0f0f0;
+      color: #333;
+    }
+
+    .btn-secondary:hover {
+      background: #e0e0e0;
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .settings {
+      background: white;
+      border-radius: 10px;
+      padding: 15px;
+      margin-bottom: 15px;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    .settings h3 {
+      color: #333;
+      font-size: 14px;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+    }
+
+    .setting-group {
+      margin-bottom: 12px;
+    }
+
+    .setting-group label {
+      display: block;
+      color: #666;
+      font-size: 12px;
+      margin-bottom: 5px;
+      font-weight: 600;
+    }
+
+    .setting-group input {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+
+    .setting-group input:focus {
+      outline: none;
+      border-color: #667eea;
+      box-shadow: 0 0 4px rgba(102, 126, 234, 0.3);
+    }
+
+    .status-section {
+      background: white;
+      border-radius: 10px;
+      padding: 15px;
+      box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    }
+
+    .status-section h3 {
+      color: #333;
+      font-size: 14px;
+      margin-bottom: 10px;
+      text-transform: uppercase;
+    }
+
+    .status-indicator {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      background: #f5f5f5;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+
+    .status-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #ccc;
+    }
+
+    .status-dot.idle {
+      background: #999;
+    }
+
+    .status-dot.running {
+      background: #4CAF50;
+      animation: pulse 1.5s infinite;
+    }
+
+    .status-dot.paused {
+      background: #FF9800;
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        opacity: 1;
+      }
+      50% {
+        opacity: 0.5;
+      }
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 20px;
+      background: #e0e0e0;
+      border-radius: 10px;
+      margin-top: 10px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+      width: 0%;
+      transition: width 0.3s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-size: 10px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <div class="header">
+      <h1>PMI Request Bot</h1>
+      <p>Automate connection requests</p>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats-container">
+      <div class="stat-card">
+        <div class="label">Requests Sent</div>
+        <div class="value" id="requestCount">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">Target</div>
+        <div class="value" id="targetCount">500</div>
+      </div>
+    </div>
+
+    <!-- Progress Bar -->
+    <div style="background: white; border-radius: 10px; padding: 15px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill" style="width: 0%;">
+          <span id="progressText">0%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="controls">
+      <h3>Controls</h3>
+      <div class="button-group">
+        <button class="btn btn-primary" id="startBtn">▶ Start</button>
+        <button class="btn btn-secondary" id="pauseBtn" disabled>⏸ Pause</button>
+        <button class="btn btn-secondary" id="stopBtn" disabled>⏹ Stop</button>
+        <button class="btn btn-secondary" id="resetBtn">↻ Reset</button>
+      </div>
+    </div>
+
+    <!-- Settings -->
+    <div class="settings">
+      <h3>Settings</h3>
+      <div class="setting-group">
+        <label for="targetInput">Target Requests:</label>
+        <input type="number" id="targetInput" value="500" min="1" max="10000">
+      </div>
+      <div class="setting-group">
+        <label for="delayInput">Delay Between Actions (ms):</label>
+        <input type="number" id="delayInput" value="1000" min="100" max="10000">
+      </div>
+    </div>
+
+    <!-- Status -->
+    <div style="height: 10px;"></div>
+    <div class="status-section">
+      <h3>Status</h3>
+      <div class="status-indicator">
+        <div class="status-dot idle" id="statusDot"></div>
+        <span id="statusText">Idle - Ready to start</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

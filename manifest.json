@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "PMI Request Bot",
+  "version": "1.0",
+  "description": "Automate connection requests on PMI.org",
+  "permissions": ["scripting", "activeTab", "storage"],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ]
+}
