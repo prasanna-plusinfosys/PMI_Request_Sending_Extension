@@ -41,21 +41,21 @@ async function clickAndWait(selector, waitTime = 1000) {
 async function continueAutomation(targetCount, delayMs) {
   console.log("Continuing automation after page load...");
   console.log("Current URL:", window.location.href);
-  
+
   // Retrieve auth user ID from storage
   chrome.storage.local.get(["authUserid"], (result) => {
     console.log("Auth user ID from storage:", result.authUserid);
-    
+
     // Check which page we're on and continue accordingly
     if (window.location.href.includes("community.pmi.org/profile")) {
       console.log("On community profile page");
-      
+
       // Extract current profile user ID from URL
       const match = window.location.href.match(/\/profile\/([^\/]+)/);
       const currentProfileId = match ? match[1] : null;
       console.log("Current profile ID:", currentProfileId);
       console.log("Auth user ID:", result.authUserid);
-      
+
       // Only proceed with connections tab steps if this is the auth user's profile
       if (currentProfileId === result.authUserid) {
         console.log("✓ This is the auth user's profile - proceeding with steps");
@@ -81,15 +81,15 @@ async function handleProfileAutomation(targetCount, delayMs) {
     connectionsTabs.forEach((tab, index) => {
       console.log("Tab " + index + " text:", tab.textContent);
     });
-    
+
     await waitForElement(".tabs__label-container", 5000);
     await clickAndWait(".tabs__label-container", 2000);
     console.log("Clicked on Connections tab");
-    
+
     // Step 5: Wait for content to load
     console.log("Step 5: Waiting for tab content to load...");
     await waitForNavigation(2000);
-    
+
     // Step 6: Click on "Find new connections" button
     console.log("Step 6: Clicking on Find new connections button...");
     console.log("Looking for element: .sort-filter__link.btn-sm.btn--link.btn.btn-outline-secondary");
@@ -97,14 +97,14 @@ async function handleProfileAutomation(targetCount, delayMs) {
     console.log("Find new connections button found:", findBtn);
     console.log("Button text:", findBtn.textContent);
     await clickAndWait(".sort-filter__link.btn-sm.btn--link.btn.btn-outline-secondary", 3000);
-    
+
     // Step 7: Wait for peopleSearch page to load
     console.log("Step 7: Waiting for peopleSearch page to load...");
     await waitForNavigation(3000);
     console.log("Current URL after peopleSearch:", window.location.href);
-    
+
     console.log("✓ Successfully reached peopleSearch page!");
-    
+
   } catch (error) {
     console.error("Automation error:", error);
     console.error("Error stack:", error.stack);
@@ -120,21 +120,21 @@ async function handleProfileAutomation(targetCount, delayMs) {
 async function handlePeopleSearchAutomation(targetCount, delayMs) {
   try {
     console.log("=== PEOPLE SEARCH AUTOMATION STARTED ===");
-    
+
     // Step 8: Click on industry checkboxes
     console.log("Step 8: Selecting industries...");
     await selectIndustries(["Mining/Oil/Gas", "Construction/Architecture/Engineering"], delayMs);
-    
+
     console.log("✓ Successfully selected industries!");
     console.log("Waiting before starting profile iteration...");
     await new Promise(resolve => setTimeout(resolve, 2000));
-    
+
     // Step 9: Iterate through profiles on the page
     console.log("Step 9: Starting to iterate through profiles...");
     await iterateProfiles(delayMs);
-    
+
     console.log("✓ Finished iterating through profiles!");
-    
+
   } catch (error) {
     console.error("Automation error:", error);
     console.error("Error stack:", error.stack);
@@ -151,147 +151,129 @@ async function handlePeopleSearchAutomation(targetCount, delayMs) {
 // Function to select industries by checkbox
 async function selectIndustries(industryList, delayMs) {
   console.log("Selecting industries:", industryList);
-  
+
   // Get all industry items
   const facetItems = document.querySelectorAll(".custom-facet__item");
   console.log("Found " + facetItems.length + " industry items");
-  
+
   for (const industry of industryList) {
     console.log("Looking for industry:", industry);
-    
+
     let found = false;
     for (const item of facetItems) {
       const labelText = item.querySelector(".custom-facet__checkbox-label-text");
       if (labelText && labelText.textContent.includes(industry)) {
         console.log("Found industry item:", labelText.textContent);
-        
+
         // Get the checkbox input
         const checkbox = item.querySelector("input[type='checkbox']");
         if (checkbox) {
           console.log("Checking checkbox for:", industry);
           checkbox.click();
-          
+
           // Trigger change event for reactivity
           checkbox.dispatchEvent(new Event("change", { bubbles: true }));
-          
+
           await new Promise(resolve => setTimeout(resolve, delayMs));
           found = true;
           break;
         }
       }
     }
-    
+
     if (!found) {
       console.warn("Industry not found:", industry);
     }
   }
-  
+
   console.log("✓ Finished selecting industries");
 }
 
-// Function to iterate through profiles on peopleSearch page
+// Function to start profile iteration
 async function iterateProfiles(delayMs) {
   console.log("=== STARTING PROFILE ITERATION ===");
-  console.log("Current URL before iteration:", window.location.href);
-  
-  // Set flag to indicate we're iterating profiles
+
+  // Set flag to indicate we're iterating profiles and reset index
   isIteratingProfiles = true;
-  chrome.storage.local.set({ isIteratingProfiles: true });
-  
-  let profileIndex = 0;
-  let profilesProcessed = 0;
-  
-  while (true) {
-    console.log("--- Fetching profile links (attempt " + (profileIndex + 1) + ") ---");
-    
-    // Get all profile links on the current page (need to re-query each time)
+
+  chrome.storage.local.set({
+    isIteratingProfiles: true,
+    currentProfileIndex: 0
+  }, () => {
+    console.log("Initialized iteration state");
+    processNextProfile(delayMs);
+  });
+}
+
+// Process the next profile based on storage index
+async function processNextProfile(delayMs) {
+  chrome.storage.local.get(["currentProfileIndex", "targetCount"], async (result) => {
+    const currentIndex = result.currentProfileIndex || 0;
+    console.log("Processing profile index:", currentIndex);
+
+    // Wait for profile links to appear (page might be loading)
+    try {
+      console.log("Waiting for profile cards to render...");
+      await waitForElement("a.usercard__name", 10000);
+    } catch (e) {
+      console.warn("No profile cards found after waiting.");
+    }
+
+    // Get all profile links again (DOM is fresh)
     const profileLinks = document.querySelectorAll("a.usercard__name");
     console.log("Total profiles found on page:", profileLinks.length);
-    
-    // Log all profile names found
-    profileLinks.forEach((link, idx) => {
-      console.log("Profile " + idx + ": " + link.textContent.trim());
-    });
-    
-    // Check if we've gone through all profiles
-    if (profileIndex >= profileLinks.length) {
-      console.log("=== END OF PROFILES REACHED ===");
-      console.log("Total profiles processed:", profilesProcessed);
-      
-      // Clear iteration flag
+
+    if (currentIndex >= profileLinks.length) {
+      console.log("=== END OF PROFILES ON PAGE ===");
+      console.log(`Index ${currentIndex} >= Length ${profileLinks.length}`);
+
+      // In the future: Handle pagination here (next page)
+
+      // For now, stop
       isIteratingProfiles = false;
       chrome.storage.local.set({ isIteratingProfiles: false });
-      break;
+
+      chrome.runtime.sendMessage({
+        type: "AUTOMATION_COMPLETE"
+      }).catch(err => console.log("Popup closed"));
+
+      return;
     }
-    
-    // Get the current profile link
-    const profileLink = profileLinks[profileIndex];
-    if (!profileLink) {
-      console.error("ERROR: Could not get profile link at index " + profileIndex);
-      break;
-    }
-    
+
+    const profileLink = profileLinks[currentIndex];
     const profileName = profileLink.textContent.trim();
-    const profileHref = profileLink.href;
-    
-    console.log("--- Processing Profile " + (profileIndex + 1) + "/" + profileLinks.length + " ---");
-    console.log("Name:", profileName);
-    console.log("URL:", profileHref);
-    
-    try {
-      // Click on the profile
-      console.log("ACTION: Clicking profile...");
-      profileLink.click();
-      
-      // Wait for profile page to load
-      console.log("WAIT: Waiting 3000ms for profile page to load...");
-      await waitForNavigation(3000);
-      console.log("✓ Profile page loaded, current URL:", window.location.href);
-      
-      // Wait a bit to interact with the profile if needed (for testing)
-      console.log("WAIT: Waiting " + delayMs + "ms for additional processing...");
-      await new Promise(resolve => setTimeout(resolve, delayMs));
-      
-      // Go back to peopleSearch page using browser back button
-      console.log("ACTION: Going back to peopleSearch page...");
+
+    console.log(`ACTION: Clicking profile ${currentIndex + 1}/${profileLinks.length}: ${profileName}`);
+
+    // Click the profile - this WILL cause navigation
+    profileLink.click();
+    // The script will die here, and resume in handleProfileVisit after load
+  });
+}
+
+// Handle what happens when we land on a profile page during iteration
+async function handleProfileVisit() {
+  console.log("=== HANDLING PROFILE VISIT ===");
+  console.log("Current URL:", window.location.href);
+
+  // We are on a profile page. 
+  // TODO: Add connection logic here (check connected, click connect, send message)
+
+  console.log("Simulating processing time (2000ms)...");
+  await new Promise(resolve => setTimeout(resolve, 2000));
+
+  // Prepare for next profile BEFORE going back
+  chrome.storage.local.get(["currentProfileIndex"], (result) => {
+    const currentIndex = result.currentProfileIndex || 0;
+    const nextIndex = currentIndex + 1;
+    console.log(`Current index: ${currentIndex}, incrementing to: ${nextIndex}`);
+
+    chrome.storage.local.set({ currentProfileIndex: nextIndex }, async () => {
+      console.log(`✓ Storage updated: currentProfileIndex = ${nextIndex}`);
+      console.log("ACTION: Calling history.back()...");
       window.history.back();
-      
-      // Wait for page to load after going back
-      console.log("WAIT: Waiting 4000ms for back navigation to complete...");
-      await new Promise(resolve => setTimeout(resolve, 4000));
-      console.log("✓ Returned to peopleSearch page, URL:", window.location.href);
-      
-      // Verify we're back on peopleSearch
-      if (!window.location.href.includes("peopleSearch")) {
-        console.warn("WARNING: Not on peopleSearch page after back button, current URL:", window.location.href);
-      }
-      
-      profilesProcessed++;
-      console.log("✓ Profile " + profileName + " processed successfully");
-      
-    } catch (error) {
-      console.error("ERROR processing profile " + profileName + ":", error.message);
-      console.error("Stack:", error.stack);
-      // Try to go back even if there's an error
-      try {
-        window.history.back();
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      } catch (backError) {
-        console.error("ERROR going back:", backError.message);
-      }
-    }
-    
-    // Move to next profile
-    profileIndex++;
-    
-    // Small delay before next profile
-    console.log("WAIT: Waiting " + (delayMs / 2) + "ms before next profile...");
-    await new Promise(resolve => setTimeout(resolve, delayMs / 2));
-  }
-  
-  console.log("=== PROFILE ITERATION COMPLETE ===");
-  console.log("Total profiles on current page:", profileIndex);
-  console.log("Total profiles processed:", profilesProcessed);
+    });
+  });
 }
 
 // Main automation flow
@@ -299,23 +281,23 @@ async function automationFlow(targetCount, delayMs) {
   try {
     console.log("Starting automation flow...");
     console.log("Current URL:", window.location.href);
-    
+
     // Step 0: Extract auth user ID from notification link
     console.log("Step 0: Extracting auth user ID...");
     const notificationLink = document.querySelector("a[data-linktitle='New Connection Request']");
     if (notificationLink) {
       const href = notificationLink.href;
       console.log("Notification link href:", href);
-      
+
       // Extract user ID from URL like https://community.pmi.org/profile/josebaratopmp/tab=connections
       const match = href.match(/\/profile\/([^\/]+)/);
       if (match && match[1]) {
         authUserid = match[1];
         console.log("Extracted auth user ID:", authUserid);
-        
+
         // Store in Chrome storage
         chrome.storage.local.set({ authUserid: authUserid });
-        
+
         // Send to popup to display
         chrome.runtime.sendMessage({
           type: "UPDATE_AUTH_USER",
@@ -327,7 +309,7 @@ async function automationFlow(targetCount, delayMs) {
     } else {
       console.warn("Notification link not found");
     }
-    
+
     // Step 1: Click on profile name (span with id "profileName")
     console.log("Step 1: Clicking on profile name...");
     console.log("Looking for element: #profileName");
@@ -337,7 +319,7 @@ async function automationFlow(targetCount, delayMs) {
       console.log("Profile name text:", profileNameEl.textContent);
     }
     await clickAndWait("#profileName", delayMs);
-    
+
     // Step 2: Wait for dropdown and click on community profile button (a with data-automation attribute)
     console.log("Step 2: Waiting for dropdown and clicking community profile button...");
     console.log("Looking for element: a[data-automation='adaptive-header-my-account-Community Profile']");
@@ -345,12 +327,12 @@ async function automationFlow(targetCount, delayMs) {
     console.log("Community Profile button found:", communityBtn);
     console.log("Community Profile button href:", communityBtn.href);
     await clickAndWait('a[data-automation="adaptive-header-my-account-Community Profile"]', 2000);
-    
+
     // Step 3: Wait for navigation to community.pmi.org/profile
     console.log("Step 3: Waiting for page navigation to community profile...");
     console.log("Page will reload - waiting for continuation on new page...");
     // The page will reload, so we don't proceed further here
-    
+
   } catch (error) {
     console.error("Automation error:", error);
     console.error("Error stack:", error.stack);
@@ -369,7 +351,7 @@ chrome.runtime.onMessage.addListener(async (msg, sender, sendResponse) => {
     automationRunning = true;
     automationPaused = false;
     console.log("Automation started with target:", msg.targetCount);
-    
+
     // Check if we're on the initial PMI page or community page
     if (window.location.href.includes("community.pmi.org")) {
       console.log("Already on community.pmi.org - continuing automation");
@@ -394,42 +376,84 @@ chrome.runtime.onMessage.addListener(async (msg, sender, sendResponse) => {
   }
 });
 
-// On page load, check if we need to continue automation
-window.addEventListener('load', async () => {
-  console.log("Page loaded, checking for automation continuation...");
+// Function to handle page load or restoration from cache
+function handlePageReady(eventType) {
+  console.log("========================================");
+  console.log(`${eventType} EVENT TRIGGERED`);
   console.log("Current URL:", window.location.href);
-  
+  console.log("========================================");
+
   // Check storage for automation state
-  chrome.storage.local.get(["automationRunning", "isIteratingProfiles"], (result) => {
-    console.log("Automation state from storage:", result.automationRunning);
-    console.log("Is iterating profiles:", result.isIteratingProfiles);
-    
-    // If we're iterating profiles, DON'T call continueAutomation
-    // The iterateProfiles function will handle the back navigation
-    if (result.isIteratingProfiles) {
-      console.log("Currently in profile iteration mode - skipping continuation");
+  chrome.storage.local.get(["automationRunning", "isIteratingProfiles", "delayMs", "currentProfileIndex"], (result) => {
+    console.log("Storage state retrieved:");
+    console.log("  - automationRunning:", result.automationRunning);
+    console.log("  - isIteratingProfiles:", result.isIteratingProfiles);
+    console.log("  - currentProfileIndex:", result.currentProfileIndex);
+    console.log("  - delayMs:", result.delayMs);
+
+    const delayMs = result.delayMs || 1000;
+
+    if (!result.automationRunning) {
+      console.log("❌ Automation not running - exiting");
       return;
     }
-    
-    if (result.automationRunning && (window.location.href.includes("community.pmi.org/profile") || window.location.href.includes("community.pmi.org/peopleSearch"))) {
-      console.log("Automation is running and we're on community profile or peopleSearch page - continuing...");
-      
+
+    console.log("✓ Automation is running");
+
+    if (result.isIteratingProfiles) {
+      console.log("✓ In iteration mode");
+
+      if (window.location.href.includes("/profile/")) {
+        console.log("📍 Detected: Profile page");
+        console.log("   Calling handleProfileVisit()...");
+        handleProfileVisit();
+      } else if (window.location.href.includes("peopleSearch")) {
+        console.log("📍 Detected: peopleSearch page");
+        console.log("   Scheduling processNextProfile in 2000ms...");
+        setTimeout(() => {
+          console.log("⏰ Timeout fired - calling processNextProfile now");
+          processNextProfile(delayMs);
+        }, 2000);
+      } else {
+        console.log("❓ Unknown page during iteration:", window.location.href);
+      }
+      return;
+    }
+
+    console.log("ℹ️ NOT in iteration mode - checking for setup flow");
+
+    // Normal flow (setup steps)
+    if (window.location.href.includes("community.pmi.org/profile") || window.location.href.includes("community.pmi.org/peopleSearch")) {
+      console.log("Continuing setup flow...");
+
       // Also get the target and delay from storage
-      chrome.storage.local.get(["targetCount", "delayMs"], async (settings) => {
-        console.log("Settings retrieved:", settings);
+      chrome.storage.local.get(["targetCount"], async (settings) => {
         const targetCount = settings.targetCount || 500;
-        const delayMs = settings.delayMs || 1000;
-        
+
         // Small delay to ensure DOM is fully loaded
         await new Promise(resolve => setTimeout(resolve, 2000));
-        
+
         await continueAutomation(targetCount, delayMs);
       });
     } else {
-      console.log("Automation not running or not on correct page");
-      console.log("URL includes community.pmi.org/profile?", window.location.href.includes("community.pmi.org/profile"));
-      console.log("URL includes community.pmi.org/peopleSearch?", window.location.href.includes("community.pmi.org/peopleSearch"));
+      console.log("❌ Not on a relevant page for automation");
     }
   });
+}
+
+// Listen for both load and pageshow events
+// 'load' fires on initial page load
+// 'pageshow' fires when page is restored from bfcache (back/forward navigation)
+window.addEventListener('load', () => {
+  handlePageReady('LOAD');
+});
+
+window.addEventListener('pageshow', (event) => {
+  // Only handle if page was restored from cache (persisted = true)
+  // Otherwise 'load' already handled it
+  if (event.persisted) {
+    console.log("🔄 Page restored from bfcache");
+    handlePageReady('PAGESHOW (FROM CACHE)');
+  }
 });
 
