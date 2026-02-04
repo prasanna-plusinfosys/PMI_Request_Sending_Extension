@@ -5,6 +5,7 @@ let automationRunning = false;
 let automationPaused = false;
 let currentStep = 0;
 let authUserid = null;
+let isIteratingProfiles = false;
 
 // Utility: Wait for an element to appear in DOM
 async function waitForElement(selector, timeout = 5000) {
@@ -118,11 +119,21 @@ async function handleProfileAutomation(targetCount, delayMs) {
 // Handle automation on peopleSearch page
 async function handlePeopleSearchAutomation(targetCount, delayMs) {
   try {
+    console.log("=== PEOPLE SEARCH AUTOMATION STARTED ===");
+    
     // Step 8: Click on industry checkboxes
     console.log("Step 8: Selecting industries...");
     await selectIndustries(["Mining/Oil/Gas", "Construction/Architecture/Engineering"], delayMs);
     
     console.log("✓ Successfully selected industries!");
+    console.log("Waiting before starting profile iteration...");
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    // Step 9: Iterate through profiles on the page
+    console.log("Step 9: Starting to iterate through profiles...");
+    await iterateProfiles(delayMs);
+    
+    console.log("✓ Finished iterating through profiles!");
     
   } catch (error) {
     console.error("Automation error:", error);
@@ -131,6 +142,8 @@ async function handlePeopleSearchAutomation(targetCount, delayMs) {
     chrome.runtime.sendMessage({
       type: "AUTOMATION_ERROR",
       error: error.message
+    }).catch(err => {
+      console.log("Could not send error to popup");
     });
   }
 }
@@ -178,66 +191,107 @@ async function selectIndustries(industryList, delayMs) {
 
 // Function to iterate through profiles on peopleSearch page
 async function iterateProfiles(delayMs) {
-  console.log("Starting profile iteration...");
+  console.log("=== STARTING PROFILE ITERATION ===");
+  console.log("Current URL before iteration:", window.location.href);
+  
+  // Set flag to indicate we're iterating profiles
+  isIteratingProfiles = true;
+  chrome.storage.local.set({ isIteratingProfiles: true });
   
   let profileIndex = 0;
   let profilesProcessed = 0;
   
   while (true) {
+    console.log("--- Fetching profile links (attempt " + (profileIndex + 1) + ") ---");
+    
     // Get all profile links on the current page (need to re-query each time)
     const profileLinks = document.querySelectorAll("a.usercard__name");
-    console.log("Found " + profileLinks.length + " profiles on this page");
+    console.log("Total profiles found on page:", profileLinks.length);
+    
+    // Log all profile names found
+    profileLinks.forEach((link, idx) => {
+      console.log("Profile " + idx + ": " + link.textContent.trim());
+    });
     
     // Check if we've gone through all profiles
     if (profileIndex >= profileLinks.length) {
-      console.log("✓ Reached end of profiles on current page");
+      console.log("=== END OF PROFILES REACHED ===");
       console.log("Total profiles processed:", profilesProcessed);
+      
+      // Clear iteration flag
+      isIteratingProfiles = false;
+      chrome.storage.local.set({ isIteratingProfiles: false });
       break;
     }
     
     // Get the current profile link
     const profileLink = profileLinks[profileIndex];
+    if (!profileLink) {
+      console.error("ERROR: Could not get profile link at index " + profileIndex);
+      break;
+    }
+    
     const profileName = profileLink.textContent.trim();
     const profileHref = profileLink.href;
     
-    console.log("Profile " + (profileIndex + 1) + "/" + profileLinks.length + ": " + profileName);
-    console.log("Profile URL:", profileHref);
+    console.log("--- Processing Profile " + (profileIndex + 1) + "/" + profileLinks.length + " ---");
+    console.log("Name:", profileName);
+    console.log("URL:", profileHref);
     
     try {
       // Click on the profile
-      console.log("Clicking on profile: " + profileName);
+      console.log("ACTION: Clicking profile...");
       profileLink.click();
       
       // Wait for profile page to load
+      console.log("WAIT: Waiting 3000ms for profile page to load...");
       await waitForNavigation(3000);
-      console.log("Loaded profile page, current URL:", window.location.href);
+      console.log("✓ Profile page loaded, current URL:", window.location.href);
       
       // Wait a bit to interact with the profile if needed (for testing)
+      console.log("WAIT: Waiting " + delayMs + "ms for additional processing...");
       await new Promise(resolve => setTimeout(resolve, delayMs));
       
       // Go back to peopleSearch page using browser back button
-      console.log("Going back to peopleSearch page...");
+      console.log("ACTION: Going back to peopleSearch page...");
       window.history.back();
       
       // Wait for page to load after going back
-      await waitForNavigation(3000);
-      console.log("Returned to peopleSearch page, current URL:", window.location.href);
+      console.log("WAIT: Waiting 4000ms for back navigation to complete...");
+      await new Promise(resolve => setTimeout(resolve, 4000));
+      console.log("✓ Returned to peopleSearch page, URL:", window.location.href);
+      
+      // Verify we're back on peopleSearch
+      if (!window.location.href.includes("peopleSearch")) {
+        console.warn("WARNING: Not on peopleSearch page after back button, current URL:", window.location.href);
+      }
       
       profilesProcessed++;
+      console.log("✓ Profile " + profileName + " processed successfully");
       
     } catch (error) {
-      console.error("Error processing profile " + profileName + ":", error);
-      // Continue to next profile even if there's an error
+      console.error("ERROR processing profile " + profileName + ":", error.message);
+      console.error("Stack:", error.stack);
+      // Try to go back even if there's an error
+      try {
+        window.history.back();
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      } catch (backError) {
+        console.error("ERROR going back:", backError.message);
+      }
     }
     
     // Move to next profile
     profileIndex++;
     
     // Small delay before next profile
+    console.log("WAIT: Waiting " + (delayMs / 2) + "ms before next profile...");
     await new Promise(resolve => setTimeout(resolve, delayMs / 2));
   }
   
-  console.log("✓ Finished iterating through all profiles on this page");
+  console.log("=== PROFILE ITERATION COMPLETE ===");
+  console.log("Total profiles on current page:", profileIndex);
+  console.log("Total profiles processed:", profilesProcessed);
 }
 
 // Main automation flow
@@ -346,8 +400,16 @@ window.addEventListener('load', async () => {
   console.log("Current URL:", window.location.href);
   
   // Check storage for automation state
-  chrome.storage.local.get(["automationRunning"], (result) => {
+  chrome.storage.local.get(["automationRunning", "isIteratingProfiles"], (result) => {
     console.log("Automation state from storage:", result.automationRunning);
+    console.log("Is iterating profiles:", result.isIteratingProfiles);
+    
+    // If we're iterating profiles, DON'T call continueAutomation
+    // The iterateProfiles function will handle the back navigation
+    if (result.isIteratingProfiles) {
+      console.log("Currently in profile iteration mode - skipping continuation");
+      return;
+    }
     
     if (result.automationRunning && (window.location.href.includes("community.pmi.org/profile") || window.location.href.includes("community.pmi.org/peopleSearch"))) {
       console.log("Automation is running and we're on community profile or peopleSearch page - continuing...");
