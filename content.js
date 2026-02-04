@@ -256,11 +256,36 @@ async function handleProfileVisit() {
   console.log("=== HANDLING PROFILE VISIT ===");
   console.log("Current URL:", window.location.href);
 
-  // We are on a profile page. 
-  // TODO: Add connection logic here (check connected, click connect, send message)
+  try {
+    // Wait for profile page to fully load
+    await new Promise(resolve => setTimeout(resolve, 2000));
 
-  console.log("Simulating processing time (2000ms)...");
-  await new Promise(resolve => setTimeout(resolve, 2000));
+    // Check connection status - three possible states:
+    // 1. Connection already requested - has [data-testid="connection-requested"]
+    // 2. Connect button available - has button with text "Connect"
+    // 3. Empty - neither of the above
+
+    const connectionRequested = document.querySelector('[data-testid="connection-requested"]');
+
+    if (connectionRequested) {
+      console.log("⚠️ Connection already requested - skipping this profile");
+    } else {
+      // Look for Connect button
+      const buttons = Array.from(document.querySelectorAll('.action-button.btn.btn-primary'));
+      const connectButton = buttons.find(btn => btn.textContent.trim() === 'Connect');
+
+      if (connectButton) {
+        console.log("✓ Connect button found - sending connection request");
+        await sendConnectionRequest(connectButton);
+      } else {
+        console.log("ℹ️ No Connect button found - skipping this profile");
+      }
+    }
+
+  } catch (error) {
+    console.error("Error during profile visit:", error.message);
+    console.error("Stack:", error.stack);
+  }
 
   // Prepare for next profile BEFORE going back
   chrome.storage.local.get(["currentProfileIndex"], (result) => {
@@ -274,6 +299,106 @@ async function handleProfileVisit() {
       window.history.back();
     });
   });
+}
+
+// Send connection request with personalized message
+async function sendConnectionRequest(connectButton) {
+  try {
+    console.log("Step 1: Clicking Connect button...");
+    connectButton.click();
+
+    // Wait for modal to appear
+    console.log("Step 2: Waiting for modal to appear...");
+    const modal = await waitForElement('.modal-content', 5000);
+    console.log("✓ Modal appeared");
+
+    // Wait a bit more for modal content to load
+    await new Promise(resolve => setTimeout(resolve, 1000));
+
+    // Extract name from modal headline
+    console.log("Step 3: Extracting name from modal...");
+    const headline = document.querySelector('#modalHeadline');
+    let recipientName = "Hello";
+
+    if (headline) {
+      const headlineText = headline.textContent.trim();
+      console.log("Modal headline:", headlineText);
+
+      // Extract name from headline (format: "Invite HEMANT to connect")
+      const nameMatch = headlineText.match(/Invite\s+(.+?)\s+to\s+connect/i);
+      if (nameMatch && nameMatch[1]) {
+        const extractedName = nameMatch[1].trim();
+        // Convert to title case if all caps (HEMANT -> Hemant)
+        if (extractedName === extractedName.toUpperCase()) {
+          recipientName = extractedName.charAt(0) + extractedName.slice(1).toLowerCase();
+        } else {
+          recipientName = extractedName;
+        }
+      }
+    }
+
+    console.log("Recipient name:", recipientName);
+
+    // Generate personalized message
+    const message = `Dear ${recipientName},
+
+Great to connect. I lead PMPeople, an AI-enabled EPPM platform aligning with all 40 PMI processes (schedule, cost, scope, resources, risk, etc.). As a PMP, you may find it valuable.
+
+I'd be glad to learn about your PM interests and explore synergies.
+
+Regards,
+Jose
+https://www.pmpeople.ai/`;
+
+    console.log("Step 4: Filling message in textarea...");
+    const textarea = document.querySelector('[data-testid="plain-text-textarea"]');
+
+    if (!textarea) {
+      throw new Error("Textarea not found in modal");
+    }
+
+    // Set the value and trigger events for reactivity
+    textarea.value = message;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    textarea.dispatchEvent(new Event('change', { bubbles: true }));
+
+    console.log("✓ Message filled in textarea");
+
+    // Wait a bit before clicking send
+    await new Promise(resolve => setTimeout(resolve, 1000));
+
+    console.log("Step 5: Clicking Send Request button...");
+    const sendButton = document.querySelector('.modal-footer .btn.btn-primary');
+
+    if (!sendButton) {
+      throw new Error("Send Request button not found");
+    }
+
+    sendButton.click();
+    console.log("✓ Send Request button clicked");
+
+    // Wait for modal to close
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    // Increment request count in storage
+    chrome.storage.local.get(["requestCount"], (result) => {
+      const newCount = (result.requestCount || 0) + 1;
+      chrome.storage.local.set({ requestCount: newCount });
+
+      console.log(`✅ Connection request sent! Total requests: ${newCount}`);
+
+      // Update popup
+      chrome.runtime.sendMessage({
+        type: "UPDATE_COUNT",
+        count: newCount
+      }).catch(err => console.log("Popup not open"));
+    });
+
+  } catch (error) {
+    console.error("❌ Error sending connection request:", error.message);
+    console.error("Stack:", error.stack);
+    // Don't throw - continue with next profile even if this one fails
+  }
 }
 
 // Main automation flow
