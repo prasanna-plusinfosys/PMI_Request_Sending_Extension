@@ -176,6 +176,7 @@ function trackProfileVisit(outcome) {
 
 // Track a sent request with person details
 function trackRequestSent(name, profileUrl, company, location, certifications, openTo) {
+  console.log("🔍 trackRequestSent called:", { name, company, location });
   chrome.storage.local.get(['dailyAnalytics'], (result) => {
     const dailyAnalytics = result.dailyAnalytics || {};
     const today = getTodayDate();
@@ -202,9 +203,16 @@ function trackRequestSent(name, profileUrl, company, location, certifications, o
       timestamp: new Date().toISOString()
     });
 
+    dailyAnalytics[today].profilesVisited++;
+    dailyAnalytics[today].requestsSent++;
     dailyAnalytics[today].lastUpdated = new Date().toISOString();
 
     chrome.storage.local.set({ dailyAnalytics }, () => {
+      if (chrome.runtime.lastError) {
+        console.error("❌ Storage error:", chrome.runtime.lastError);
+      } else {
+        console.log(`✅ Saved! sentTo count: ${dailyAnalytics[today].sentTo.length}`);
+      }
       console.log(`📊 Tracked request sent to ${name}`);
     });
   });
@@ -598,7 +606,7 @@ async function handleProfileVisit() {
         console.log("✓ Connect button found - sending connection request");
         await sendConnectionRequest(connectButton);
         requestWasSent = true;
-        trackProfileVisit('sent');
+        // Note: trackRequestSent is called inside sendConnectionRequest after extracting profile data
       } else {
         console.log("ℹ️ No Connect button found - skipping this profile");
         trackProfileVisit('empty');
