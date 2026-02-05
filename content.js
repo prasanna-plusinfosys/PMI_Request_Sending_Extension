@@ -126,13 +126,20 @@ async function handlePeopleSearchAutomation(targetCount, delayMs) {
   try {
     console.log("=== PEOPLE SEARCH AUTOMATION STARTED ===");
 
-    // Step 8: Click on industry checkboxes
-    console.log("Step 8: Selecting industries...");
-    await selectIndustries(["Mining/Oil/Gas", "Construction/Architecture/Engineering"], delayMs);
+    // Check if industries are already selected (URL has filters parameter)
+    const hasFilters = window.location.href.includes('filters');
 
-    console.log("✓ Successfully selected industries!");
-    console.log("Waiting before starting profile iteration...");
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (!hasFilters) {
+      // Step 8: Click on industry checkboxes
+      console.log("Step 8: Selecting industries...");
+      await selectIndustries(["Mining/Oil/Gas", "Construction/Architecture/Engineering"], delayMs);
+
+      console.log("✓ Successfully selected industries!");
+      console.log("Waiting before starting profile iteration...");
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    } else {
+      console.log("Industries already selected (filters in URL) - skipping selection");
+    }
 
     // Step 9: Iterate through profiles on the page
     console.log("Step 9: Starting to iterate through profiles...");
@@ -212,9 +219,15 @@ async function iterateProfiles(delayMs) {
 
 // Process the next profile based on storage index
 async function processNextProfile(delayMs) {
-  chrome.storage.local.get(["currentProfileIndex", "targetCount"], async (result) => {
+  chrome.storage.local.get(["currentProfileIndex", "targetCount", "automationPaused"], async (result) => {
     const currentIndex = result.currentProfileIndex || 0;
     console.log("Processing profile index:", currentIndex);
+
+    // Check if paused
+    if (result.automationPaused) {
+      console.log("⏸ Automation is paused - stopping profile processing");
+      return;
+    }
 
     // Wait for profile links to appear (page might be loading)
     try {
@@ -296,6 +309,8 @@ async function handleProfileVisit() {
   console.log("=== HANDLING PROFILE VISIT ===");
   console.log("Current URL:", window.location.href);
 
+  let requestWasSent = false;
+
   try {
     // Wait for profile page to fully load with random delay
     const loadDelay = getRandomDelay();
@@ -319,6 +334,7 @@ async function handleProfileVisit() {
       if (connectButton) {
         console.log("✓ Connect button found - sending connection request");
         await sendConnectionRequest(connectButton);
+        requestWasSent = true;
       } else {
         console.log("ℹ️ No Connect button found - skipping this profile");
       }
@@ -338,9 +354,16 @@ async function handleProfileVisit() {
     chrome.storage.local.set({ currentProfileIndex: nextIndex }, async () => {
       console.log(`✓ Storage updated: currentProfileIndex = ${nextIndex}`);
 
-      // Random delay before going back
-      const backDelay = getRandomDelay();
-      console.log(`Waiting ${backDelay}ms before going back...`);
+      // Use shorter delay for skipped profiles, longer for sent requests
+      let backDelay;
+      if (requestWasSent) {
+        backDelay = getRandomDelay(); // 1-4 seconds for sent requests
+        console.log(`Request was sent - waiting ${backDelay}ms before going back...`);
+      } else {
+        backDelay = 500; // Quick return for skipped profiles
+        console.log(`Profile skipped - waiting ${backDelay}ms before going back...`);
+      }
+
       await new Promise(resolve => setTimeout(resolve, backDelay));
 
       console.log("ACTION: Calling history.back()...");
@@ -523,6 +546,7 @@ chrome.runtime.onMessage.addListener(async (msg, sender, sendResponse) => {
   if (msg.type === "START_AUTOMATION") {
     automationRunning = true;
     automationPaused = false;
+    chrome.storage.local.set({ automationPaused: false });
     console.log("Automation started with target:", msg.targetCount);
 
     // Check if we're on the initial PMI page or community page
@@ -538,13 +562,25 @@ chrome.runtime.onMessage.addListener(async (msg, sender, sendResponse) => {
     }
   } else if (msg.type === "PAUSE_AUTOMATION") {
     automationPaused = true;
+    chrome.storage.local.set({ automationPaused: true });
     console.log("Automation paused");
   } else if (msg.type === "RESUME_AUTOMATION") {
     automationPaused = false;
+    chrome.storage.local.set({ automationPaused: false });
     console.log("Automation resumed");
+
+    // Resume processing if we're on peopleSearch page
+    if (window.location.href.includes("peopleSearch")) {
+      chrome.storage.local.get(["targetCount", "delayMs"], (result) => {
+        const targetCount = result.targetCount || 500;
+        const delayMs = result.delayMs || 1000;
+        processNextProfile(delayMs);
+      });
+    }
   } else if (msg.type === "STOP_AUTOMATION") {
     automationRunning = false;
     automationPaused = false;
+    chrome.storage.local.set({ automationPaused: false });
     console.log("Automation stopped");
   }
 });

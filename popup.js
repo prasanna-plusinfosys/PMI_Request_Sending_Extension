@@ -19,7 +19,7 @@ const targetInput = document.getElementById("targetInput");
 const delayInput = document.getElementById("delayInput");
 
 // Load saved data from storage
-chrome.storage.local.get(["requestCount", "targetCount", "authUserid"], (result) => {
+chrome.storage.local.get(["requestCount", "targetCount", "authUserid", "automationRunning", "automationPaused"], (result) => {
   if (result.requestCount !== undefined) {
     requestCount = result.requestCount;
     requestCountEl.textContent = requestCount;
@@ -33,6 +33,38 @@ chrome.storage.local.get(["requestCount", "targetCount", "authUserid"], (result)
     authUserId = result.authUserid;
     updateAuthUserDisplay();
   }
+
+  // Restore automation state and update buttons
+  const running = result.automationRunning || false;
+  const paused = result.automationPaused || false;
+
+  if (running) {
+    isRunning = true;
+    isPaused = paused;
+    startBtn.disabled = true;
+    pauseBtn.disabled = false;
+    stopBtn.disabled = false;
+    targetInput.disabled = true;
+    delayInput.disabled = true;
+
+    if (paused) {
+      pauseBtn.textContent = "▶ Resume";
+      updateStatus("Paused - Click resume to continue", "paused");
+    } else {
+      pauseBtn.textContent = "⏸ Pause";
+      updateStatus("Running - Processing requests...", "running");
+    }
+  } else {
+    isRunning = false;
+    isPaused = false;
+    startBtn.disabled = false;
+    pauseBtn.disabled = true;
+    stopBtn.disabled = true;
+    targetInput.disabled = false;
+    delayInput.disabled = false;
+    updateStatus("Idle - Ready to start", "idle");
+  }
+
   updateProgressBar();
 });
 
@@ -65,16 +97,16 @@ startBtn.addEventListener("click", () => {
   stopBtn.disabled = false;
   targetInput.disabled = true;
   delayInput.disabled = true;
-  
+
   updateStatus("Running - Processing requests...", "running");
-  
+
   // Save automation state to storage
   chrome.storage.local.set({
     automationRunning: true,
     targetCount: targetCount,
     delayMs: parseInt(delayInput.value)
   });
-  
+
   chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
     chrome.tabs.sendMessage(tab.id, {
       type: "START_AUTOMATION",
@@ -112,12 +144,12 @@ stopBtn.addEventListener("click", () => {
   pauseBtn.textContent = "⏸ Pause";
   targetInput.disabled = false;
   delayInput.disabled = false;
-  
+
   updateStatus("Stopped - Ready to start", "idle");
-  
+
   // Clear automation state
   chrome.storage.local.set({ automationRunning: false });
-  
+
   chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
     chrome.tabs.sendMessage(tab.id, { type: "STOP_AUTOMATION" });
   });
