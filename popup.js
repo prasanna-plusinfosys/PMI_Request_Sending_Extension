@@ -165,6 +165,17 @@ resetBtn.addEventListener("click", () => {
   }
 });
 
+// Export CSV button
+const exportBtn = document.getElementById("exportBtn");
+exportBtn.addEventListener("click", () => {
+  // Send message to content script to export CSV
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    if (tabs[0]) {
+      chrome.tabs.sendMessage(tabs[0].id, { type: "EXPORT_CSV" });
+    }
+  });
+});
+
 // Update target count
 targetInput.addEventListener("change", () => {
   targetCount = parseInt(targetInput.value) || 500;

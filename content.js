@@ -7,6 +7,252 @@ let currentStep = 0;
 let authUserid = null;
 let isIteratingProfiles = false;
 
+// ========== DAILY PROGRESS TRACKING ==========
+
+// Get today's date in YYYY-MM-DD format
+function getTodayDate() {
+  const now = new Date();
+  return now.toISOString().split('T')[0];
+}
+
+// Initialize or update daily tracking
+async function initDailyTracking() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(['dailyProgress'], (result) => {
+      const dailyProgress = result.dailyProgress || {};
+      const today = getTodayDate();
+
+      // Initialize today's entry if it doesn't exist
+      if (!dailyProgress[today]) {
+        dailyProgress[today] = {
+          visitedPages: [],
+          lastPage: 0,
+          lastUpdated: new Date().toISOString()
+        };
+      }
+
+      // Cleanup old data (keep last 30 days)
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+      Object.keys(dailyProgress).forEach(date => {
+        const entryDate = new Date(date);
+        if (entryDate < thirtyDaysAgo) {
+          delete dailyProgress[date];
+          console.log(`Cleaned up old tracking data for ${date}`);
+        }
+      });
+
+      chrome.storage.local.set({ dailyProgress }, () => {
+        console.log(`Daily tracking initialized for ${today}`);
+        resolve(dailyProgress[today]);
+      });
+    });
+  });
+}
+
+// Mark a page as visited for today
+function markPageAsVisited(pageNumber) {
+  chrome.storage.local.get(['dailyProgress'], (result) => {
+    const dailyProgress = result.dailyProgress || {};
+    const today = getTodayDate();
+
+    if (!dailyProgress[today]) {
+      dailyProgress[today] = {
+        visitedPages: [],
+        lastPage: 0,
+        lastUpdated: new Date().toISOString()
+      };
+    }
+
+    // Add page to visited list if not already there
+    if (!dailyProgress[today].visitedPages.includes(pageNumber)) {
+      dailyProgress[today].visitedPages.push(pageNumber);
+      dailyProgress[today].visitedPages.sort((a, b) => a - b);
+    }
+
+    // Update last page
+    if (pageNumber > dailyProgress[today].lastPage) {
+      dailyProgress[today].lastPage = pageNumber;
+    }
+
+    dailyProgress[today].lastUpdated = new Date().toISOString();
+
+    chrome.storage.local.set({ dailyProgress }, () => {
+      console.log(`✓ Marked page ${pageNumber} as visited for ${today}`);
+    });
+  });
+}
+
+// Get the current page number from URL
+function getCurrentPageNumber() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const currentPageParam = urlParams.get('current');
+  if (currentPageParam) {
+    const pageMatch = currentPageParam.match(/n_(\d+)_n/);
+    if (pageMatch) {
+      return parseInt(pageMatch[1]);
+    }
+  }
+  return 1; // Default to page 1 if not found
+}
+
+// ========== END DAILY TRACKING ==========
+
+// ========== ANALYTICS TRACKING ==========
+
+// Initialize analytics for today
+async function initDailyAnalytics() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(['dailyAnalytics'], (result) => {
+      const dailyAnalytics = result.dailyAnalytics || {};
+      const today = getTodayDate();
+
+      if (!dailyAnalytics[today]) {
+        dailyAnalytics[today] = {
+          profilesVisited: 0,
+          requestsSent: 0,
+          alreadyRequested: 0,
+          emptyProfiles: 0,
+          sentTo: [],
+          startTime: new Date().toISOString(),
+          lastUpdated: new Date().toISOString()
+        };
+      }
+
+      // Cleanup old data (keep last 30 days)
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+      Object.keys(dailyAnalytics).forEach(date => {
+        const entryDate = new Date(date);
+        if (entryDate < thirtyDaysAgo) {
+          delete dailyAnalytics[date];
+        }
+      });
+
+      chrome.storage.local.set({ dailyAnalytics }, () => {
+        console.log(`Analytics initialized for ${today}`);
+        resolve(dailyAnalytics[today]);
+      });
+    });
+  });
+}
+
+// Track a profile visit
+function trackProfileVisit(outcome) {
+  chrome.storage.local.get(['dailyAnalytics'], (result) => {
+    const dailyAnalytics = result.dailyAnalytics || {};
+    const today = getTodayDate();
+
+    if (!dailyAnalytics[today]) {
+      dailyAnalytics[today] = {
+        profilesVisited: 0,
+        requestsSent: 0,
+        alreadyRequested: 0,
+        emptyProfiles: 0,
+        sentTo: [],
+        startTime: new Date().toISOString(),
+        lastUpdated: new Date().toISOString()
+      };
+    }
+
+    dailyAnalytics[today].profilesVisited++;
+
+    if (outcome === 'sent') {
+      dailyAnalytics[today].requestsSent++;
+    } else if (outcome === 'already-requested') {
+      dailyAnalytics[today].alreadyRequested++;
+    } else if (outcome === 'empty') {
+      dailyAnalytics[today].emptyProfiles++;
+    }
+
+    dailyAnalytics[today].lastUpdated = new Date().toISOString();
+
+    chrome.storage.local.set({ dailyAnalytics });
+  });
+}
+
+
+// Track a sent request with person details
+function trackRequestSent(name, profileUrl, company, location, certifications, openTo) {
+  chrome.storage.local.get(['dailyAnalytics'], (result) => {
+    const dailyAnalytics = result.dailyAnalytics || {};
+    const today = getTodayDate();
+
+    if (!dailyAnalytics[today]) {
+      dailyAnalytics[today] = {
+        profilesVisited: 0,
+        requestsSent: 0,
+        alreadyRequested: 0,
+        emptyProfiles: 0,
+        sentTo: [],
+        startTime: new Date().toISOString(),
+        lastUpdated: new Date().toISOString()
+      };
+    }
+
+    dailyAnalytics[today].sentTo.push({
+      name: name,
+      profileUrl: profileUrl,
+      company: company || "",
+      location: location || "",
+      certifications: certifications || "",
+      openTo: openTo || "",
+      timestamp: new Date().toISOString()
+    });
+
+    dailyAnalytics[today].lastUpdated = new Date().toISOString();
+
+    chrome.storage.local.set({ dailyAnalytics }, () => {
+      console.log(`📊 Tracked request sent to ${name}`);
+    });
+  });
+}
+
+// Export all analytics data to CSV
+function exportAnalyticsToCSV() {
+  chrome.storage.local.get(['dailyAnalytics'], (result) => {
+    const dailyAnalytics = result.dailyAnalytics || {};
+
+    // Create CSV content with all fields
+    let csv = 'Date,Name,Company/Industry,Location,Certifications,Open To,Profile URL,Timestamp\n';
+
+    // Sort dates
+    const dates = Object.keys(dailyAnalytics).sort();
+
+    dates.forEach(date => {
+      const dayData = dailyAnalytics[date];
+      if (dayData.sentTo && dayData.sentTo.length > 0) {
+        dayData.sentTo.forEach(person => {
+          const name = person.name || 'Unknown';
+          const company = person.company || '';
+          const location = person.location || '';
+          const certifications = person.certifications || '';
+          const openTo = person.openTo || '';
+          const url = person.profileUrl || '';
+          const timestamp = person.timestamp || '';
+          csv += `${date},"${name}","${company}","${location}","${certifications}","${openTo}","${url}","${timestamp}"\n`;
+        });
+      }
+    });
+
+    // Create download link
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `PMI_Connections_${getTodayDate()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+
+    console.log('✅ Analytics exported to CSV');
+  });
+}
+
+// ========== END ANALYTICS ==========
+
+
 // Utility: Wait for an element to appear in DOM
 async function waitForElement(selector, timeout = 5000) {
   const startTime = Date.now();
@@ -125,6 +371,10 @@ async function handleProfileAutomation(targetCount, delayMs) {
 async function handlePeopleSearchAutomation(targetCount, delayMs) {
   try {
     console.log("=== PEOPLE SEARCH AUTOMATION STARTED ===");
+
+    // Initialize daily tracking
+    await initDailyTracking();
+    await initDailyAnalytics();
 
     // Check if industries are already selected (URL has filters parameter)
     const hasFilters = window.location.href.includes('filters');
@@ -254,6 +504,11 @@ async function processNextProfile(delayMs) {
         if (nextButton && !nextButton.hasAttribute("disabled")) {
           console.log("📄 Next page available - clicking next button...");
 
+          // Mark current page as visited before moving
+          const currentPage = getCurrentPageNumber();
+          markPageAsVisited(currentPage);
+          console.log(`📊 Completed page ${currentPage} - marked as visited`);
+
           // Reset profile index for new page and get delayMs
           const delayMs = result.delayMs || 1000;
           chrome.storage.local.set({ currentProfileIndex: 0 }, async () => {
@@ -292,7 +547,14 @@ async function processNextProfile(delayMs) {
     const profileLink = profileLinks[currentIndex];
     const profileName = profileLink.textContent.trim();
 
-    // Use random delay
+    // Scroll the profile into view
+    console.log("Scrolling profile into view...");
+    profileLink.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    // Small delay after scroll for visibility
+    await new Promise(resolve => setTimeout(resolve, 500));
+
+    // Use random delay before clicking
     const randomDelay = getRandomDelay();
     console.log(`ACTION: Clicking profile ${currentIndex + 1}/${profileLinks.length}: ${profileName} (delay: ${randomDelay}ms)`);
 
@@ -326,6 +588,7 @@ async function handleProfileVisit() {
 
     if (connectionRequested) {
       console.log("⚠️ Connection already requested - skipping this profile");
+      trackProfileVisit('already-requested');
     } else {
       // Look for Connect button
       const buttons = Array.from(document.querySelectorAll('.action-button.btn.btn-primary'));
@@ -335,8 +598,10 @@ async function handleProfileVisit() {
         console.log("✓ Connect button found - sending connection request");
         await sendConnectionRequest(connectButton);
         requestWasSent = true;
+        trackProfileVisit('sent');
       } else {
         console.log("ℹ️ No Connect button found - skipping this profile");
+        trackProfileVisit('empty');
       }
     }
 
@@ -450,6 +715,44 @@ https://www.pmpeople.ai/`;
 
     // Wait for modal to close
     await new Promise(resolve => setTimeout(resolve, 2000));
+
+    // Wait additional 100ms then extract profile details from page
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    console.log("📊 Extracting profile details from page...");
+
+    // Extract data from profile page elements
+    const profileUrl = window.location.href;
+
+    // Extract name
+    const nameElement = document.querySelector('[data-testid="name"]');
+    const name = nameElement ? nameElement.textContent.trim() : "Unknown";
+
+    // Extract company/industry
+    const companyElement = document.querySelector('[data-testid="companyAndIndustry"]');
+    const company = companyElement ? companyElement.textContent.trim() : "";
+
+    // Extract location
+    const locationElement = document.querySelector('[data-testid="location"]');
+    const location = locationElement ? locationElement.textContent.trim() : "";
+
+    // Extract certifications  
+    const certificationsElement = document.querySelector('[data-testid="certifications"]');
+    const certifications = certificationsElement ? certificationsElement.textContent.trim() : "";
+
+    // Extract "open to"
+    const openToElement = document.querySelector('[data-testid="open-to"]');
+    const openTo = openToElement ? openToElement.textContent.trim() : "";
+
+    console.log("Extracted profile data:");
+    console.log("  Name:", name);
+    console.log("  Company/Industry:", company);
+    console.log("  Location:", location);
+    console.log("  Certifications:", certifications);
+    console.log("  Open To:", openTo);
+
+    // Track this request with all profile details
+    trackRequestSent(name, profileUrl, company, location, certifications, openTo);
 
     // Increment request count in storage
     chrome.storage.local.get(["requestCount"], (result) => {
@@ -582,6 +885,9 @@ chrome.runtime.onMessage.addListener(async (msg, sender, sendResponse) => {
     automationPaused = false;
     chrome.storage.local.set({ automationPaused: false });
     console.log("Automation stopped");
+  } else if (msg.type === "EXPORT_CSV") {
+    console.log("Exporting analytics to CSV...");
+    exportAnalyticsToCSV();
   }
 });
 

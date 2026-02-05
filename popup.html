@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html>
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -216,9 +217,12 @@
     }
 
     @keyframes pulse {
-      0%, 100% {
+
+      0%,
+      100% {
         opacity: 1;
       }
+
       50% {
         opacity: 0.5;
       }
@@ -247,6 +251,7 @@
     }
   </style>
 </head>
+
 <body>
   <div class="container">
     <!-- Header -->
@@ -268,7 +273,8 @@
     </div>
 
     <!-- Progress Bar -->
-    <div style="background: white; border-radius: 10px; padding: 15px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);">
+    <div
+      style="background: white; border-radius: 10px; padding: 15px; margin-bottom: 15px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);">
       <div class="progress-bar">
         <div class="progress-fill" id="progressFill" style="width: 0%;">
           <span id="progressText">0%</span>
@@ -284,6 +290,7 @@
         <button class="btn btn-secondary" id="pauseBtn" disabled>⏸ Pause</button>
         <button class="btn btn-secondary" id="stopBtn" disabled>⏹ Stop</button>
         <button class="btn btn-secondary" id="resetBtn">↻ Reset</button>
+        <button class="btn btn-secondary" id="exportBtn" style="grid-column: 1 / -1;">📊 Export CSV</button>
       </div>
     </div>
 
@@ -313,4 +320,5 @@
 
   <script src="popup.js"></script>
 </body>
+
 </html>
