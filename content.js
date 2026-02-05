@@ -15,16 +15,47 @@ function getTodayDate() {
   return now.toISOString().split('T')[0];
 }
 
+// Extract industry combination from URL as a sorted string
+function getIndustryComboFromURL(url = window.location.href) {
+  const urlObj = new URL(url);
+  const industries = [];
+
+  // Try simple format: ?industry=Construction|Finance|Other
+  const simpleIndustry = urlObj.searchParams.get('industry');
+  if (simpleIndustry) {
+    industries.push(...simpleIndustry.split('|'));
+  } else {
+    // Try full format: filters[n][values][0]=Industry
+    const params = urlObj.searchParams;
+    for (const [key, value] of params.entries()) {
+      if (key.includes('filters') && key.includes('[values][0]')) {
+        industries.push(decodeURIComponent(value));
+      }
+    }
+  }
+
+  // Sort alphabetically and join with pipe for consistent key
+  return industries.sort().join('|') || 'default';
+}
+
 // Initialize or update daily tracking
 async function initDailyTracking() {
   return new Promise((resolve) => {
     chrome.storage.local.get(['dailyProgress'], (result) => {
       const dailyProgress = result.dailyProgress || {};
       const today = getTodayDate();
+      const combo = getIndustryComboFromURL();
+
+      console.log(`Initializing tracking for combo: "${combo}"`);
 
       // Initialize today's entry if it doesn't exist
       if (!dailyProgress[today]) {
-        dailyProgress[today] = {
+        dailyProgress[today] = {};
+      }
+
+      // Initialize this combo's entry if it doesn't exist
+      if (!dailyProgress[today][combo]) {
+        dailyProgress[today][combo] = {
           visitedPages: [],
           lastPage: 0,
           lastUpdated: new Date().toISOString()
@@ -44,8 +75,8 @@ async function initDailyTracking() {
       });
 
       chrome.storage.local.set({ dailyProgress }, () => {
-        console.log(`Daily tracking initialized for ${today}`);
-        resolve(dailyProgress[today]);
+        console.log(`Daily tracking initialized for ${today} - combo: ${combo}`);
+        resolve(dailyProgress[today][combo]);
       });
     });
   });
@@ -56,9 +87,14 @@ function markPageAsVisited(pageNumber) {
   chrome.storage.local.get(['dailyProgress'], (result) => {
     const dailyProgress = result.dailyProgress || {};
     const today = getTodayDate();
+    const combo = getIndustryComboFromURL();
 
     if (!dailyProgress[today]) {
-      dailyProgress[today] = {
+      dailyProgress[today] = {};
+    }
+
+    if (!dailyProgress[today][combo]) {
+      dailyProgress[today][combo] = {
         visitedPages: [],
         lastPage: 0,
         lastUpdated: new Date().toISOString()
@@ -66,20 +102,20 @@ function markPageAsVisited(pageNumber) {
     }
 
     // Add page to visited list if not already there
-    if (!dailyProgress[today].visitedPages.includes(pageNumber)) {
-      dailyProgress[today].visitedPages.push(pageNumber);
-      dailyProgress[today].visitedPages.sort((a, b) => a - b);
+    if (!dailyProgress[today][combo].visitedPages.includes(pageNumber)) {
+      dailyProgress[today][combo].visitedPages.push(pageNumber);
+      dailyProgress[today][combo].visitedPages.sort((a, b) => a - b);
     }
 
     // Update last page
-    if (pageNumber > dailyProgress[today].lastPage) {
-      dailyProgress[today].lastPage = pageNumber;
+    if (pageNumber > dailyProgress[today][combo].lastPage) {
+      dailyProgress[today][combo].lastPage = pageNumber;
     }
 
-    dailyProgress[today].lastUpdated = new Date().toISOString();
+    dailyProgress[today][combo].lastUpdated = new Date().toISOString();
 
     chrome.storage.local.set({ dailyProgress }, () => {
-      console.log(`✓ Marked page ${pageNumber} as visited for ${today}`);
+      console.log(`✓ Marked page ${pageNumber} as visited for combo: ${combo}`);
     });
   });
 }
@@ -96,6 +132,51 @@ function getCurrentPageNumber() {
   }
   return 1; // Default to page 1 if not found
 }
+// Get next unvisited page for today's industry combination (for smart resume)
+async function getNextUnvisitedPage() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(['dailyProgress'], (result) => {
+      const dailyProgress = result.dailyProgress || {};
+      const today = getTodayDate();
+      const combo = getIndustryComboFromURL();
+      const currentPage = getCurrentPageNumber();
+
+      console.log(`🔍 Checking for next unvisited page - combo: "${combo}", current page: ${currentPage}`);
+
+      // If no tracking exists for this combo yet, start from current page
+      if (!dailyProgress[today] || !dailyProgress[today][combo]) {
+        console.log(`✨ No tracking found for this combo - starting from page ${currentPage}`);
+        resolve(currentPage);
+        return;
+      }
+
+      const visitedPages = dailyProgress[today][combo].visitedPages || [];
+      console.log(`📋 Visited pages for this combo: [${visitedPages.join(', ')}]`);
+
+      // If current page not visited, use it
+      if (!visitedPages.includes(currentPage)) {
+        console.log(`✓ Current page ${currentPage} not visited - will use it`);
+        resolve(currentPage);
+        return;
+      }
+
+      // Find first gap in visited pages (e.g., visited [1,2,5] → resume at 3)
+      for (let page = 1; page <= Math.max(...visitedPages, currentPage) + 1; page++) {
+        if (!visitedPages.includes(page)) {
+          console.log(`🎯 Found gap - will resume at page ${page}`);
+          resolve(page);
+          return;
+        }
+      }
+
+      // If no gaps, use next page after last visited
+      const nextPage = visitedPages.length > 0 ? Math.max(...visitedPages) + 1 : currentPage;
+      console.log(`➡️ No gaps found - will resume at page ${nextPage}`);
+      resolve(nextPage);
+    });
+  });
+}
+
 
 // ========== END DAILY TRACKING ==========
 
@@ -383,6 +464,25 @@ async function handlePeopleSearchAutomation(targetCount, delayMs) {
     // Initialize daily tracking
     await initDailyTracking();
     await initDailyAnalytics();
+
+    // Smart Resume: Check if we should skip to a different page
+    const nextPage = await getNextUnvisitedPage();
+    const currentPage = getCurrentPageNumber();
+
+    if (nextPage !== currentPage) {
+      console.log(`⏭️ SMART RESUME: Jumping from page ${currentPage} to page ${nextPage}`);
+
+      // Navigate to the next unvisited page
+      const currentUrl = new URL(window.location.href);
+      currentUrl.searchParams.set('current', `n_${nextPage}_n`);
+      window.location.href = currentUrl.toString();
+
+      // Wait for navigation to complete, then resume automation
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      console.log("Resuming automation after smart navigation...");
+    } else {
+      console.log(`✓ Current page ${currentPage} is next unvisited - continuing...`);
+    }
 
     // Check if industries are already selected (URL has filters parameter)
     const hasFilters = window.location.href.includes('filters');
