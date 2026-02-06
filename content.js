@@ -457,14 +457,20 @@ async function handlePeopleSearchAutomation(targetCount, delayMs) {
     if (nextPage !== currentPage) {
       console.log(`⏭️ SMART RESUME: Jumping from page ${currentPage} to page ${nextPage}`);
 
-      // Navigate to the next unvisited page
-      const currentUrl = new URL(window.location.href);
-      currentUrl.searchParams.set('current', `n_${nextPage}_n`);
-      window.location.href = currentUrl.toString();
+      // Set flag to resume automation after navigation
+      chrome.storage.local.set({
+        pendingSmartResume: true,
+        shouldStartAutomation: true,
+        isIteratingProfiles: false  // Reset before nav
+      }, () => {
+        // Navigate to the next unvisited page
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set('current', `n_${nextPage}_n`);
+        window.location.href = currentUrl.toString();
+        // Page will reload - automation will restart via message listener
+      });
 
-      // Wait for navigation to complete, then resume automation
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      console.log("Resuming automation after smart navigation...");
+      return;  // Exit here - don't continue execution
     } else {
       console.log(`✓ Current page ${currentPage} is next unvisited - continuing...`);
     }
@@ -612,9 +618,22 @@ async function processNextProfile(delayMs) {
             console.log("Waiting for new page profiles to load...");
             await new Promise(resolve => setTimeout(resolve, 3000));
 
-            // Manually call processNextProfile to continue on new page
-            console.log("Resuming profile processing on new page...");
-            processNextProfile(delayMs);
+            // Check if the new page is already visited (gap skip)
+            const newCurrentPage = getCurrentPageNumber();
+            chrome.storage.local.get(['comboProgress'], (progressResult) => {
+              const comboProgress = progressResult.comboProgress || {};
+              const combo = getIndustryComboFromURL();
+              const visitedPages = (comboProgress[combo] && comboProgress[combo].visitedPages) || [];
+
+              if (visitedPages.includes(newCurrentPage)) {
+                console.log(`⏭️ Page ${newCurrentPage} already visited - auto-skipping to next...`);
+                // Recursively process (will check next page, skip if needed, etc.)
+                processNextProfile(delayMs);
+              } else {
+                console.log(`✓ Page ${newCurrentPage} not visited - resuming automation`);
+                processNextProfile(delayMs);
+              }
+            });
           });
 
           return;
@@ -992,14 +1011,27 @@ function handlePageReady(eventType) {
   console.log("========================================");
 
   // Check storage for automation state
-  chrome.storage.local.get(["automationRunning", "isIteratingProfiles", "delayMs", "currentProfileIndex"], (result) => {
+  chrome.storage.local.get(["automationRunning", "isIteratingProfiles", "delayMs", "currentProfileIndex", "pendingSmartResume", "shouldStartAutomation"], (result) => {
     console.log("Storage state retrieved:");
     console.log("  - automationRunning:", result.automationRunning);
     console.log("  - isIteratingProfiles:", result.isIteratingProfiles);
+    console.log("  - pendingSmartResume:", result.pendingSmartResume);
     console.log("  - currentProfileIndex:", result.currentProfileIndex);
     console.log("  - delayMs:", result.delayMs);
 
     const delayMs = result.delayMs || 1000;
+
+    // Check if we're returning from smart resume navigation
+    if (result.pendingSmartResume && window.location.href.includes('peopleSearch')) {
+      console.log("🎯 Detected pending smart resume - restarting automation");
+      chrome.storage.local.set({ pendingSmartResume: false }, () => {
+        chrome.storage.local.get(["targetCount"], (settings) => {
+          const targetCount = settings.targetCount || 500;
+          handlePeopleSearchAutomation(targetCount, delayMs);
+        });
+      });
+      return;
+    }
 
     if (!result.automationRunning) {
       console.log("❌ Automation not running - exiting");
@@ -1048,6 +1080,23 @@ function handlePageReady(eventType) {
     }
   });
 }
+
+// Track URL changes to reset state when leaving peopleSearch (Fix #3)
+let lastUrl = window.location.href;
+setInterval(() => {
+  const currentUrl = window.location.href;
+  if (currentUrl !== lastUrl) {
+    console.log(`🔄 URL changed from peopleSearch`);
+    lastUrl = currentUrl;
+
+    // If we left peopleSearch page while iterating, reset state
+    if (!currentUrl.includes('peopleSearch') && isIteratingProfiles) {
+      console.log("⚠️ Left peopleSearch - resetting iteration state");
+      isIteratingProfiles = false;
+      chrome.storage.local.set({ isIteratingProfiles: false });
+    }
+  }
+}, 1000);
 
 // Listen for both load and pageshow events
 // 'load' fires on initial page load
