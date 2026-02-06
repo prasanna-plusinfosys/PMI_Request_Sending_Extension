@@ -7,9 +7,9 @@ let currentStep = 0;
 let authUserid = null;
 let isIteratingProfiles = false;
 
-// ========== DAILY PROGRESS TRACKING ==========
+// ========== COMBO PROGRESS TRACKING (DATE-INDEPENDENT) ==========
 
-// Get today's date in YYYY-MM-DD format
+// Get today's date in YYYY-MM-DD format (still used for analytics)
 function getTodayDate() {
   const now = new Date();
   return now.toISOString().split('T')[0];
@@ -38,87 +38,78 @@ function getIndustryComboFromURL(url = window.location.href) {
   return industries.sort().join('|') || 'default';
 }
 
-// Initialize or update daily tracking
-async function initDailyTracking() {
+// Initialize or update combo tracking (persistent, date-independent)
+async function initComboTracking() {
   return new Promise((resolve) => {
-    chrome.storage.local.get(['dailyProgress'], (result) => {
-      const dailyProgress = result.dailyProgress || {};
-      const today = getTodayDate();
+    chrome.storage.local.get(['comboProgress'], (result) => {
+      const comboProgress = result.comboProgress || {};
       const combo = getIndustryComboFromURL();
-
       console.log(`Initializing tracking for combo: "${combo}"`);
-
-      // Initialize today's entry if it doesn't exist
-      if (!dailyProgress[today]) {
-        dailyProgress[today] = {};
-      }
-
       // Initialize this combo's entry if it doesn't exist
-      if (!dailyProgress[today][combo]) {
-        dailyProgress[today][combo] = {
+      if (!comboProgress[combo]) {
+        comboProgress[combo] = {
           visitedPages: [],
-          lastPage: 0,
-          lastUpdated: new Date().toISOString()
+          lastVisited: new Date().toISOString(),
+          totalRequests: 0
         };
+      } else {
+        // Update last visited time
+        comboProgress[combo].lastVisited = new Date().toISOString();
       }
-
-      // Cleanup old data (keep last 30 days)
-      const thirtyDaysAgo = new Date();
-      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-      Object.keys(dailyProgress).forEach(date => {
-        const entryDate = new Date(date);
-        if (entryDate < thirtyDaysAgo) {
-          delete dailyProgress[date];
-          console.log(`Cleaned up old tracking data for ${date}`);
-        }
-      });
-
-      chrome.storage.local.set({ dailyProgress }, () => {
-        console.log(`Daily tracking initialized for ${today} - combo: ${combo}`);
-        resolve(dailyProgress[today][combo]);
+      chrome.storage.local.set({ comboProgress }, () => {
+        console.log(`Combo tracking initialized: ${combo}`);
+        console.log(`  Visited pages (all-time): [${comboProgress[combo].visitedPages.join(', ')}]`);
+        console.log(`  Total requests: ${comboProgress[combo].totalRequests}`);
+        resolve(comboProgress[combo]);
       });
     });
   });
 }
 
-// Mark a page as visited for today
+
+// Mark a page as visited for current combo (persistent)
 function markPageAsVisited(pageNumber) {
-  chrome.storage.local.get(['dailyProgress'], (result) => {
-    const dailyProgress = result.dailyProgress || {};
-    const today = getTodayDate();
+  chrome.storage.local.get(['comboProgress'], (result) => {
+    const comboProgress = result.comboProgress || {};
     const combo = getIndustryComboFromURL();
-
-    if (!dailyProgress[today]) {
-      dailyProgress[today] = {};
-    }
-
-    if (!dailyProgress[today][combo]) {
-      dailyProgress[today][combo] = {
+    if (!comboProgress[combo]) {
+      comboProgress[combo] = {
         visitedPages: [],
-        lastPage: 0,
-        lastUpdated: new Date().toISOString()
+        lastVisited: new Date().toISOString(),
+        totalRequests: 0
       };
     }
-
     // Add page to visited list if not already there
-    if (!dailyProgress[today][combo].visitedPages.includes(pageNumber)) {
-      dailyProgress[today][combo].visitedPages.push(pageNumber);
-      dailyProgress[today][combo].visitedPages.sort((a, b) => a - b);
-    }
-
-    // Update last page
-    if (pageNumber > dailyProgress[today][combo].lastPage) {
-      dailyProgress[today][combo].lastPage = pageNumber;
-    }
-
-    dailyProgress[today][combo].lastUpdated = new Date().toISOString();
-
-    chrome.storage.local.set({ dailyProgress }, () => {
+    if (!comboProgress[combo].visitedPages.includes(pageNumber)) {
+      comboProgress[combo].visitedPages.push(pageNumber);
+      comboProgress[combo].visitedPages.sort((a, b) => a - b);
       console.log(`✓ Marked page ${pageNumber} as visited for combo: ${combo}`);
+    } else {
+      console.log(`ℹ️ Page ${pageNumber} already marked as visited for combo: ${combo}`);
+    }
+    comboProgress[combo].lastVisited = new Date().toISOString();
+    chrome.storage.local.set({ comboProgress });
+  });
+}
+function incrementComboRequests() {
+  chrome.storage.local.get(['comboProgress'], (result) => {
+    const comboProgress = result.comboProgress || {};
+    const combo = getIndustryComboFromURL();
+    if (!comboProgress[combo]) {
+      comboProgress[combo] = {
+        visitedPages: [],
+        lastVisited: new Date().toISOString(),
+        totalRequests: 0
+      };
+    }
+    comboProgress[combo].totalRequests++;
+    comboProgress[combo].lastVisited = new Date().toISOString();
+    chrome.storage.local.set({ comboProgress }, () => {
+      console.log(`📊 Total requests for ${combo}: ${comboProgress[combo].totalRequests}`);
     });
   });
 }
+
 
 // Get the current page number from URL
 function getCurrentPageNumber() {
@@ -132,34 +123,28 @@ function getCurrentPageNumber() {
   }
   return 1; // Default to page 1 if not found
 }
-// Get next unvisited page for today's industry combination (for smart resume)
+// Get next unvisited page for current combo (for smart resume)
 async function getNextUnvisitedPage() {
   return new Promise((resolve) => {
-    chrome.storage.local.get(['dailyProgress'], (result) => {
-      const dailyProgress = result.dailyProgress || {};
-      const today = getTodayDate();
+    chrome.storage.local.get(['comboProgress'], (result) => {
+      const comboProgress = result.comboProgress || {};
       const combo = getIndustryComboFromURL();
       const currentPage = getCurrentPageNumber();
-
       console.log(`🔍 Checking for next unvisited page - combo: "${combo}", current page: ${currentPage}`);
-
       // If no tracking exists for this combo yet, start from current page
-      if (!dailyProgress[today] || !dailyProgress[today][combo]) {
+      if (!comboProgress[combo]) {
         console.log(`✨ No tracking found for this combo - starting from page ${currentPage}`);
         resolve(currentPage);
         return;
       }
-
-      const visitedPages = dailyProgress[today][combo].visitedPages || [];
-      console.log(`📋 Visited pages for this combo: [${visitedPages.join(', ')}]`);
-
+      const visitedPages = comboProgress[combo].visitedPages || [];
+      console.log(`📋 Visited pages for this combo (all-time): [${visitedPages.join(', ')}]`);
       // If current page not visited, use it
       if (!visitedPages.includes(currentPage)) {
         console.log(`✓ Current page ${currentPage} not visited - will use it`);
         resolve(currentPage);
         return;
       }
-
       // Find first gap in visited pages (e.g., visited [1,2,5] → resume at 3)
       for (let page = 1; page <= Math.max(...visitedPages, currentPage) + 1; page++) {
         if (!visitedPages.includes(page)) {
@@ -168,7 +153,6 @@ async function getNextUnvisitedPage() {
           return;
         }
       }
-
       // If no gaps, use next page after last visited
       const nextPage = visitedPages.length > 0 ? Math.max(...visitedPages) + 1 : currentPage;
       console.log(`➡️ No gaps found - will resume at page ${nextPage}`);
@@ -176,9 +160,7 @@ async function getNextUnvisitedPage() {
     });
   });
 }
-
-
-// ========== END DAILY TRACKING ==========
+// ========== END COMBO TRACKING ==========
 
 // ========== ANALYTICS TRACKING ==========
 
@@ -295,6 +277,9 @@ function trackRequestSent(name, profileUrl, company, location, certifications, o
         console.log(`✅ Saved! sentTo count: ${dailyAnalytics[today].sentTo.length}`);
       }
       console.log(`📊 Tracked request sent to ${name}`);
+
+      // Increment total requests for this combo
+      incrementComboRequests();
     });
   });
 }
@@ -462,7 +447,7 @@ async function handlePeopleSearchAutomation(targetCount, delayMs) {
     console.log("=== PEOPLE SEARCH AUTOMATION STARTED ===");
 
     // Initialize daily tracking
-    await initDailyTracking();
+    await initComboTracking();
     await initDailyAnalytics();
 
     // Smart Resume: Check if we should skip to a different page
@@ -1079,4 +1064,6 @@ window.addEventListener('pageshow', (event) => {
     handlePageReady('PAGESHOW (FROM CACHE)');
   }
 });
+
+
 
