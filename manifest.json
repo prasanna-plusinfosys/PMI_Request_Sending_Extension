@@ -3,14 +3,23 @@
   "name": "PMI Request Bot",
   "version": "2.0",
   "description": "Automate connection requests on PMI.org",
-  "permissions": ["scripting", "activeTab", "storage"],
+  "permissions": [
+    "scripting",
+    "activeTab",
+    "storage"
+  ],
   "action": {
     "default_popup": "popup.html"
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["messages.js", "content.js"]
+      "matches": [
+        "*://*.pmi.org/*"
+      ],
+      "js": [
+        "messages.js",
+        "content.js"
+      ]
     }
   ]
 }
