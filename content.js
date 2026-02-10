@@ -793,16 +793,14 @@ async function sendConnectionRequest(connectButton) {
 
     debugLog("Recipient name:", recipientName);
 
-    // Generate personalized message
-    const message = `Dear ${recipientName},
+    // Extract role/title from profile page
+    const titleElement = document.querySelector('[data-testid="title"]');
+    const profileRole = titleElement ? titleElement.textContent.trim() : "";
+    debugLog("Profile role/title:", profileRole);
 
-Great to connect. I lead PMPeople, an AI-enabled EPPM platform aligning with all 40 PMI processes (schedule, cost, scope, resources, risk, etc.). As a PMP, you may find it valuable.
-
-I'd be glad to learn about your PM interests and explore synergies.
-
-Regards,
-Jose
-https://www.pmpeople.ai/`;
+    // Get role-matched message template and replace [Name] placeholder
+    const messageTemplate = getMessageForRole(profileRole);
+    const message = messageTemplate.replace("[Name]", recipientName);
 
     debugLog("Step 4: Filling message in textarea...");
     const textarea = document.querySelector('[data-testid="plain-text-textarea"]');
