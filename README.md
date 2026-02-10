@@ -306,3 +306,5 @@ This extension is for personal use to streamline networking on PMI.org. Please u
 - Start/Pause/Stop controls
 - Daily page tracking
 - Auto-scrolling
+
+<!-- {"Construction/Architecture/Engineering|Mining/Oil/Gas":{"lastVisited":"2026-02-10T06:40:15.031Z","totalRequests":0,"visitedPages":[1,2,3,4,5,6]},"default":{"lastVisited":"2026-02-10T06:37:28.155Z","totalRequests":0,"visitedPages":[]}} -->
