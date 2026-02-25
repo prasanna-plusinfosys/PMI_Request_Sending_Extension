@@ -1,0 +1,353 @@
+/**
+ * Express API Server for PMI Extension Backend
+ * Handles database operations for the Chrome extension
+ */
+
+import express from 'express';
+import cors from 'cors';
+import { Pool } from 'pg';
+import 'dotenv/config.js';
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+// PostgreSQL Pool
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+});
+
+// Middleware
+app.use(cors());
+app.use(express.json());
+
+// Colors for console output
+const colors = {
+  reset: '\x1b[0m',
+  green: '\x1b[32m',
+  red: '\x1b[31m',
+  yellow: '\x1b[33m',
+  blue: '\x1b[34m',
+  cyan: '\x1b[36m',
+};
+
+function log(message, color = 'reset') {
+  console.log(`${colors[color]}${message}${colors.reset}`);
+}
+
+// ==================== ROUTES ====================
+
+/**
+ * Health check endpoint
+ */
+app.get('/health', (req, res) => {
+  res.json({ status: 'OK', timestamp: new Date().toISOString() });
+});
+
+/**
+ * POST /api/requests
+ * Log a newly sent connection request
+ * Body: {
+ *   request_sending_user_id: string,
+ *   profile_name: string,
+ *   company?: string,
+ *   location?: string,
+ *   certifications?: string,
+ *   open_to?: string,
+ *   profile_url: string
+ * }
+ */
+app.post('/api/requests', async (req, res) => {
+  try {
+    const {
+      request_sending_user_id,
+      profile_name,
+      company,
+      location,
+      certifications,
+      open_to,
+      profile_url,
+    } = req.body;
+
+    // Validate required fields
+    if (!request_sending_user_id || !profile_name || !profile_url) {
+      return res.status(400).json({
+        error: 'Missing required fields: request_sending_user_id, profile_name, profile_url',
+      });
+    }
+
+    const query = `
+      INSERT INTO connection_requests 
+      (request_sending_user_id, profile_name, company, location, certifications, open_to, profile_url, date_time_of_sending)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+      ON CONFLICT (profile_url) DO UPDATE SET
+        request_sent = true,
+        date_time_of_sending = NOW(),
+        updated_at = CURRENT_TIMESTAMP
+      RETURNING id, created_at, updated_at;
+    `;
+
+    const result = await pool.query(query, [
+      request_sending_user_id,
+      profile_name,
+      company || null,
+      location || null,
+      certifications || null,
+      open_to || null,
+      profile_url,
+    ]);
+
+    res.json({
+      success: true,
+      id: result.rows[0].id,
+      timestamp: result.rows[0].created_at,
+    });
+  } catch (error) {
+    log(`❌ Error in POST /api/requests: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/check-profiles
+ * Check which profiles have already been sent requests to
+ * Body: {
+ *   request_sending_user_id: string,
+ *   profile_urls: string[]  // Array of profile URLs to check
+ * }
+ * Response: {
+ *   visited: string[],         // URLs that have been visited
+ *   unvisited: string[],       // URLs that haven't been visited
+ *   count: { visited: number, unvisited: number }
+ * }
+ */
+app.post('/api/check-profiles', async (req, res) => {
+  try {
+    const { request_sending_user_id, profile_urls } = req.body;
+
+    if (!request_sending_user_id || !Array.isArray(profile_urls) || profile_urls.length === 0) {
+      return res.status(400).json({
+        error: 'Missing or invalid fields: request_sending_user_id, profile_urls (array)',
+      });
+    }
+
+    // Query for visited profiles
+    const query = `
+      SELECT profile_url 
+      FROM connection_requests 
+      WHERE request_sending_user_id = $1 
+        AND profile_url = ANY($2)
+        AND request_sent = true;
+    `;
+
+    const result = await pool.query(query, [request_sending_user_id, profile_urls]);
+    const visited = result.rows.map((row) => row.profile_url);
+    const unvisited = profile_urls.filter((url) => !visited.includes(url));
+
+    res.json({
+      visited,
+      unvisited,
+      count: {
+        visited: visited.length,
+        unvisited: unvisited.length,
+      },
+    });
+  } catch (error) {
+    log(`❌ Error in POST /api/check-profiles: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * GET /api/combo-progress/:userId/:combo
+ * Get visited pages for a specific combo
+ * Response: {
+ *   combo: string,
+ *   visited_pages: number[],
+ *   last_visited: datetime
+ * }
+ */
+app.get('/api/combo-progress/:userId/:combo', async (req, res) => {
+  try {
+    const { userId, combo } = req.params;
+
+    // Decode combo if URL-encoded
+    const decodedCombo = decodeURIComponent(combo);
+
+    const query = `
+      SELECT industry_combo, visited_pages, last_visited 
+      FROM combo_progress 
+      WHERE request_sending_user_id = $1 
+        AND industry_combo = $2;
+    `;
+
+    const result = await pool.query(query, [userId, decodedCombo]);
+
+    if (result.rows.length === 0) {
+      return res.json({
+        combo: decodedCombo,
+        visited_pages: [],
+        last_visited: null,
+      });
+    }
+
+    const row = result.rows[0];
+    res.json({
+      combo: row.industry_combo,
+      visited_pages: row.visited_pages || [],
+      last_visited: row.last_visited,
+    });
+  } catch (error) {
+    log(`❌ Error in GET /api/combo-progress: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * PUT /api/combo-progress
+ * Update visited pages for a combo
+ * Body: {
+ *   request_sending_user_id: string,
+ *   industry_combo: string,
+ *   visited_pages: number[]  // e.g., [1,2,5,7]
+ * }
+ */
+app.put('/api/combo-progress', async (req, res) => {
+  try {
+    const { request_sending_user_id, industry_combo, visited_pages } = req.body;
+
+    if (!request_sending_user_id || !industry_combo || !Array.isArray(visited_pages)) {
+      return res.status(400).json({
+        error: 'Missing required fields: request_sending_user_id, industry_combo, visited_pages (array)',
+      });
+    }
+
+    const query = `
+      INSERT INTO combo_progress (request_sending_user_id, industry_combo, visited_pages)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (request_sending_user_id, industry_combo) DO UPDATE SET
+        visited_pages = $3,
+        last_visited = CURRENT_TIMESTAMP,
+        updated_at = CURRENT_TIMESTAMP
+      RETURNING id, visited_pages, last_visited;
+    `;
+
+    const result = await pool.query(query, [
+      request_sending_user_id,
+      industry_combo,
+      JSON.stringify(visited_pages),
+    ]);
+
+    res.json({
+      success: true,
+      combo: industry_combo,
+      visited_pages: result.rows[0].visited_pages,
+      last_visited: result.rows[0].last_visited,
+    });
+  } catch (error) {
+    log(`❌ Error in PUT /api/combo-progress: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * GET /api/requests/:userId
+ * Get all requests for a user
+ * Query params: ?status=sent|accepted|all
+ */
+app.get('/api/requests/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { status } = req.query;
+
+    let query = `
+      SELECT * FROM connection_requests 
+      WHERE request_sending_user_id = $1
+    `;
+    const params = [userId];
+
+    if (status === 'sent') {
+      query += ' AND request_sent = true AND connection_accepted = false';
+    } else if (status === 'accepted') {
+      query += ' AND connection_accepted = true';
+    }
+
+    query += ' ORDER BY date_time_of_sending DESC LIMIT 100;';
+
+    const result = await pool.query(query, params);
+
+    res.json({
+      user_id: userId,
+      count: result.rows.length,
+      requests: result.rows,
+    });
+  } catch (error) {
+    log(`❌ Error in GET /api/requests: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * PUT /api/requests/:requestId/accept
+ * Mark a request as accepted
+ */
+app.put('/api/requests/:requestId/accept', async (req, res) => {
+  try {
+    const { requestId } = req.params;
+
+    const query = `
+      UPDATE connection_requests 
+      SET connection_accepted = true, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING id, connection_accepted;
+    `;
+
+    const result = await pool.query(query, [requestId]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Request not found' });
+    }
+
+    res.json({
+      success: true,
+      request_id: result.rows[0].id,
+      connection_accepted: result.rows[0].connection_accepted,
+    });
+  } catch (error) {
+    log(`❌ Error in PUT /api/requests/:requestId/accept: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ==================== ERROR HANDLING ====================
+
+app.use((err, req, res, next) => {
+  log(`❌ Unhandled Error: ${err.message}`, 'red');
+  res.status(500).json({ error: 'Internal Server Error' });
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Endpoint not found' });
+});
+
+// ==================== START SERVER ====================
+
+app.listen(PORT, () => {
+  log(`\n🚀 Server running on http://localhost:${PORT}`, 'cyan');
+  log(`📊 Database: ${process.env.DATABASE_URL}`, 'blue');
+  log(`\n📋 Available Endpoints:`, 'cyan');
+  log('   GET  /health', 'green');
+  log('   POST /api/requests', 'green');
+  log('   POST /api/check-profiles', 'green');
+  log('   GET  /api/combo-progress/:userId/:combo', 'green');
+  log('   PUT  /api/combo-progress', 'green');
+  log('   GET  /api/requests/:userId', 'green');
+  log('   PUT  /api/requests/:requestId/accept', 'green');
+  log('');
+});
+
+// Handle graceful shutdown
+process.on('SIGINT', async () => {
+  log('\n\n🛑 Shutting down...', 'yellow');
+  await pool.end();
+  process.exit(0);
+});
