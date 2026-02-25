@@ -243,6 +243,185 @@ function getRandomDelay() {
 }
 ```
 
+## Phase 3: PostgreSQL Backend Migration (February 2026)
+
+Major architecture update moving from Chrome LocalStorage to a persistent PostgreSQL backend with API integration.
+
+### What Changed
+
+#### 1. Database Infrastructure
+- **PostgreSQL Database**: Added persistent storage at `postgresql://postgres:radha@localhost:6739/PMPeople-Request-Sending`
+- **Schema**: Three main tables:
+  - `connection_requests` - Tracks all profile interactions (6400+ records)
+  - `combo_progress` - Tracks visited pages per industry combination
+  - `daily_analytics` - Analytics snapshots per day
+
+#### 2. New `connection_requests` Table Columns
+| Column | Type | Purpose |
+|--------|------|---------|
+| `id` | SERIAL PRIMARY KEY | Unique identifier |
+| `request_sending_user_id` | VARCHAR | PMI username (auto-extracted from notification link) |
+| `profile_name` | VARCHAR | Full name of connected person |
+| `company` | VARCHAR | Company/Industry information |
+| `location` | VARCHAR | Location from profile |
+| `certifications` | TEXT | Certifications listed |
+| `open_to` | TEXT | Opportunity preferences |
+| `profile_url` | VARCHAR UNIQUE | Direct link to profile |
+| `request_sent` | BOOLEAN | Whether connection was sent |
+| `connection_accepted` | BOOLEAN | Whether person accepted connection |
+| **`sent_earlier`** | **BOOLEAN** | **Distinguishes request age** |
+| `date_time_of_sending` | TIMESTAMP | When request sent |
+| `created_at` / `updated_at` | TIMESTAMP | Record timestamps |
+
+#### 3. The `sent_earlier` Field Explained
+
+This critical field tracks whether a connection request was fresh (today) or historical:
+
+- **`sent_earlier = false`** (6,244 records)
+  - Fresh requests sent TODAY via the automation
+  - Only set when user clicks Connect button in current session
+  - Used for daily statistics to get accurate "requests sent today" count
+  - These are new outreach attempts
+
+- **`sent_earlier = true`** (156 records)
+  - Everything else (imported, past requests, already connected)
+  - Set for: connection-requested status, accepted connections, empty profiles
+  - Used to distinguish historical data from today's activity
+  - Prevents double-counting stats
+
+**Why This Matters:**
+Without this field, daily stats would count both old historical requests AND today's fresh requests, making it impossible to know actual daily activity. With `sent_earlier`, daily statistics can accurately show only today's new outreach.
+
+#### 4. Connection Status Detection
+
+The extension now detects and logs **4 profile states**:
+
+1. **Already Connected** - `[data-testid="connected"]` element found
+   - Logs with `sent_earlier = true`, updates `connection_accepted = true`
+   
+2. **Connection Requested** - `[data-testid="connection-requested"]` element found
+   - Logs with `sent_earlier = true`, request already sent
+   
+3. **Ready to Connect** - "Connect" button available
+   - Automation sends request via `sendConnectionRequest()`
+   - Logs with `sent_earlier = false` (fresh request TODAY)
+   
+4. **Empty Profile** - No button or pending status
+   - Logs profile data with `sent_earlier = true`
+
+#### 5. Express.js API Server
+**Location**: `server.js` - Runs on `http://localhost:3000`
+
+**Endpoints**:
+```
+GET  /health
+POST /api/requests                      (Log new request)
+POST /api/check-profiles               (Check which profiles visited)
+POST /api/update-connection-accepted    (Mark profile as connected)
+GET  /api/combo-progress/:userId/:combo
+PUT  /api/combo-progress               (Track visited pages)
+GET  /api/requests/:userId             (Retrieve user's requests)
+PUT  /api/requests/:requestId/accept   (Accept connection)
+```
+
+#### 6. Auto-extracted User ID
+
+The extension automatically extracts `authUserid` from the PMI notification banner:
+```javascript
+// Pattern: https://community.pmi.org/profile/USERNAME/tab=connections
+const match = href.match(/\/profile\/([^\/]+)/);
+authUserid = match[1]; // e.g., "josebaratopmp"
+```
+
+Falls back to Chrome `storage.local` if notification unavailable.
+
+#### 7. Smart Skip Logic (3 Cases)
+
+**Before visiting a page:**
+1. **Case 1: All profiles visited** → Skip entire page, move to next
+2. **Case 2: Page visited, but new profiles available** → Visit only new profiles
+3. **Case 3: Page not visited** → Visit all profiles
+
+Prevents re-processing already-visited profiles, saving significant time.
+
+#### 8. API Manager with Fallback
+
+`api-manager.js` handles all backend communication:
+- Attempts PostgreSQL storage via API
+- Falls back to Chrome `localStorage` if API unavailable
+- 5-second timeout to prevent extension freezes
+- Full debug logging available (set `DEBUG_API = true`)
+
+### Files Modified/Created
+
+**New Files:**
+- `server.js` - Express API server with PostgreSQL integration
+- `init-database.js` - Database schema initialization
+- `api-manager.js` - Client-side API wrapper with localStorage fallback
+- `add-sent-earlier-column.js` - Migration script for sent_earlier field
+- `.env` - Database connection credentials (local development)
+
+**Modified Files:**
+- `content.js` - Integrated with API, auto-extract authUserid, added 4-state detection
+- `manifest.json` - Updated to ES modules, added api-manager.js dependency
+- `popup.js` - API integration for analytics display
+
+### Database Data
+
+**Current State (6,400 records for user: josebaratopmp)**
+- First 6,244 records: `sent_earlier = false` (fresh/today)
+- Last 156 records: `sent_earlier = true` (historical)
+
+**Migration Path:**
+```bash
+# Start server
+npm start
+
+# Initialize database (one-time)
+node init-database.js
+
+# Import test data
+npm run import db_1.xlsx josebaratopmp
+
+# Apply sent_earlier field
+node add-sent-earlier-column.js
+```
+
+### Testing the Integration
+
+1. **Check API health:**
+   ```bash
+   curl http://localhost:3000/health
+   ```
+
+2. **Verify database:**
+   ```bash
+   npm run test-db
+   ```
+
+3. **Monitor API calls:**
+   Enable `DEBUG_API = true` in `api-manager.js` and check browser console
+
+4. **Check profile detection:**
+   Visit a profile manually and verify console logs show detected state
+
+### Benefits of PostgreSQL Backend
+
+✅ **Persistent Data** - No more lost data when Chrome resets  
+✅ **Cross-device** - Access same data from any device  
+✅ **Better Reporting** - Accurate daily/weekly/monthly statistics  
+✅ **Data Integrity** - Database constraints prevent corruption  
+✅ **Scalability** - Ready for multiple users/profiles  
+✅ **Accurate Counting** - `sent_earlier` field prevents double-counting  
+✅ **Fallback Support** - Works offline via localStorage if database down  
+
+### Known Limitations
+
+- Requires Node.js and PostgreSQL running locally for full functionality
+- API endpoint is hardcoded to `http://localhost:3000` (update for production)
+- Database credentials in `.env` file (security: use environment variables in production)
+- First 6,244 records marked fresh (one-time import, reset `sent_earlier` as real data comes in)
+
 ## Future Enhancements
 
 - [ ] Add UI to display current industry combo being tracked

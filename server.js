@@ -72,6 +72,7 @@ app.post('/api/requests', async (req, res) => {
       certifications,
       open_to,
       profile_url,
+      sent_earlier,
     } = req.body;
 
     log(`Extracted fields:`, 'blue');
@@ -80,6 +81,7 @@ app.post('/api/requests', async (req, res) => {
     log(`  - profile_url: ${profile_url}`, 'blue');
     log(`  - company: ${company}`, 'blue');
     log(`  - location: ${location}`, 'blue');
+    log(`  - sent_earlier: ${sent_earlier !== undefined ? sent_earlier : 'not specified (default: true)'}`,'blue');
 
     // Validate required fields
     if (!request_sending_user_id || !profile_name || !profile_url) {
@@ -95,10 +97,11 @@ app.post('/api/requests', async (req, res) => {
 
     const query = `
       INSERT INTO connection_requests 
-      (request_sending_user_id, profile_name, company, location, certifications, open_to, profile_url, date_time_of_sending)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+      (request_sending_user_id, profile_name, company, location, certifications, open_to, profile_url, sent_earlier, date_time_of_sending)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
       ON CONFLICT (profile_url) DO UPDATE SET
         request_sent = true,
+        sent_earlier = COALESCE($8, sent_earlier),
         date_time_of_sending = NOW(),
         updated_at = CURRENT_TIMESTAMP
       RETURNING id, created_at, updated_at;
@@ -112,6 +115,7 @@ app.post('/api/requests', async (req, res) => {
       certifications || null,
       open_to || null,
       profile_url,
+      sent_earlier !== undefined ? sent_earlier : true,
     ]);
 
     res.json({
@@ -339,6 +343,51 @@ app.put('/api/requests/:requestId/accept', async (req, res) => {
     });
   } catch (error) {
     log(`❌ Error in PUT /api/requests/:requestId/accept: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * POST /api/update-connection-accepted
+ * Update connection_accepted for a profile by URL
+ * Body: {
+ *   request_sending_user_id: string,
+ *   profile_url: string,
+ *   connection_accepted: boolean
+ * }
+ */
+app.post('/api/update-connection-accepted', async (req, res) => {
+  try {
+    const { request_sending_user_id, profile_url, connection_accepted } = req.body;
+
+    if (!request_sending_user_id || !profile_url) {
+      return res.status(400).json({
+        error: 'Missing required fields: request_sending_user_id, profile_url',
+      });
+    }
+
+    const query = `
+      UPDATE connection_requests 
+      SET connection_accepted = $1, updated_at = CURRENT_TIMESTAMP
+      WHERE profile_url = $2 AND request_sending_user_id = $3
+      RETURNING id, profile_url, connection_accepted;
+    `;
+
+    const result = await pool.query(query, [connection_accepted, profile_url, request_sending_user_id]);
+
+    if (result.rows.length === 0) {
+      log(`⚠️ No record found for update: ${profile_url}`, 'yellow');
+      return res.status(404).json({ error: 'Profile not found for this user' });
+    }
+
+    log(`✅ Updated connection_accepted for profile: ${profile_url}`, 'green');
+    res.json({
+      success: true,
+      profile_url: result.rows[0].profile_url,
+      connection_accepted: result.rows[0].connection_accepted,
+    });
+  } catch (error) {
+    log(`❌ Error in POST /api/update-connection-accepted: ${error.message}`, 'red');
     res.status(500).json({ error: error.message });
   }
 });

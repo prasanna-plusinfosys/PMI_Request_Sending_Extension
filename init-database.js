@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS connection_requests (
   profile_url VARCHAR(500) UNIQUE NOT NULL,
   request_sent BOOLEAN DEFAULT true,
   connection_accepted BOOLEAN DEFAULT false,
+  sent_earlier BOOLEAN DEFAULT true,
   date_time_of_sending TIMESTAMP NOT NULL,
   imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

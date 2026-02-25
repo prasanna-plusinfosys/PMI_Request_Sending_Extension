@@ -116,10 +116,7 @@ const APIManager = {
    */
   async checkProfiles(userId, profileUrls) {
     apiLog(`🔍 checkProfiles(${userId}, [${profileUrls.length} urls])`);
-    console.log('Profile URLs being checked:', profileUrls);
-    console.log(
-      'profile urls', profileUrls
-    )
+   
     try {
       const url = `${API_BASE_URL}/api/check-profiles`;
       const response = await fetchWithTimeout(url, {
@@ -136,7 +133,6 @@ const APIManager = {
       }
 
       const data = await response.json();
-      console.log('✅ Profile check result:', data);
       apiLog(`✅ Profile check: ${data.count.visited} visited, ${data.count.unvisited} unvisited`);
       return data;
     } catch (error) {
@@ -168,6 +164,7 @@ const APIManager = {
         certifications: profileData.certifications || null,
         open_to: profileData.open_to || null,
         profile_url: profileData.profile_url,
+        sent_earlier: profileData.sent_earlier !== undefined ? profileData.sent_earlier : true,
       });
       
       apiLog(`   Request body being sent:`, body);

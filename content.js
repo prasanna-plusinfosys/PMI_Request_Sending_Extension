@@ -276,6 +276,7 @@ function trackProfileVisit(outcome) {
         profilesVisited: 0,
         requestsSent: 0,
         alreadyRequested: 0,
+        connected: 0,
         emptyProfiles: 0,
         sentTo: [],
         startTime: new Date().toISOString(),
@@ -289,6 +290,8 @@ function trackProfileVisit(outcome) {
       dailyAnalytics[today].requestsSent++;
     } else if (outcome === 'already-requested') {
       dailyAnalytics[today].alreadyRequested++;
+    } else if (outcome === 'connected') {
+      dailyAnalytics[today].connected++;
     } else if (outcome === 'empty') {
       dailyAnalytics[today].emptyProfiles++;
     }
@@ -332,7 +335,8 @@ async function trackRequestSent(name, profileUrl, company, location, certificati
     company: company || "",
     location: location || "",
     certifications: certifications || "",
-    open_to: openTo || ""
+    open_to: openTo || "",
+    sent_earlier: false  // Fresh request sent TODAY
   });
   
   // Also keep in localStorage for daily analytics (UI updates)
@@ -961,14 +965,56 @@ async function handleProfileVisit() {
     
     debugLog("Profile data extracted:", profileData);
 
-    // Check connection status - three possible states:
-    // 1. Connection already requested - has [data-testid="connection-requested"]
-    // 2. Connect button available - has button with text "Connect"
-    // 3. Empty - neither of the above
+    // Check connection status - four possible states:
+    // 1. Already connected - has [data-testid="connected"]
+    // 2. Connection already requested - has [data-testid="connection-requested"]
+    // 3. Connect button available - has button with text "Connect"
+    // 4. Empty - none of the above
 
+    const connectedElement = document.querySelector('[data-testid="connected"]');
     const connectionRequested = document.querySelector('[data-testid="connection-requested"]');
 
-    if (connectionRequested) {
+    if (connectedElement) {
+      debugLog("✅ Already connected - logging with connection_accepted = true");
+      
+      // Log the existing connection to DB with connection_accepted = true
+      let userId = authUserid;
+      if (!userId) {
+        userId = await new Promise((resolve) => {
+          chrome.storage.local.get(["authUserid"], (result) => {
+            resolve(result.authUserid || "unknown-user");
+          });
+        });
+      }
+      
+      // Add profile URL to the data
+      const dataToLog = {
+        ...profileData,
+        profile_url: profileUrl,
+        sent_earlier: true  // Connected profiles are from earlier (historical)
+      };
+      
+      await APIManager.logRequest(userId, dataToLog);
+      
+      // Also update connection_accepted via API
+      try {
+        const updateUrl = `http://localhost:3000/api/update-connection-accepted`;
+        await fetch(updateUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            request_sending_user_id: userId,
+            profile_url: profileUrl,
+            connection_accepted: true
+          })
+        });
+        debugLog("✅ Updated connection_accepted in database");
+      } catch (error) {
+        debugLog("⚠️ Failed to update connection_accepted:", error.message);
+      }
+      
+      trackProfileVisit('connected');
+    } else if (connectionRequested) {
       debugLog("⚠️ Connection already requested - logging existing connection to DB");
       
       // Log the existing connection to DB
@@ -984,7 +1030,8 @@ async function handleProfileVisit() {
       // Add profile URL to the data
       const dataToLog = {
         ...profileData,
-        profile_url: profileUrl
+        profile_url: profileUrl,
+        sent_earlier: true  // Already-requested profiles are from earlier (historical)
       };
       
       await APIManager.logRequest(userId, dataToLog);
@@ -1015,7 +1062,8 @@ async function handleProfileVisit() {
         
         const dataToLog = {
           ...profileData,
-          profile_url: profileUrl
+          profile_url: profileUrl,
+          sent_earlier: true  // Empty profiles are treated as historical
         };
         
         await APIManager.logRequest(userId, dataToLog);
