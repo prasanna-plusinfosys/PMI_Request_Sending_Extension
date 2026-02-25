@@ -12,6 +12,53 @@ let currentStep = 0;
 let authUserid = null;
 let isIteratingProfiles = false;
 
+// ========== AUTO-EXTRACT AUTH USER ID ON PAGE LOAD ==========
+// Try to extract authUserid from notification link immediately
+function extractAndStoreAuthUserId() {
+  const notificationLink = document.querySelector("a[data-linktitle='New Connection Request']");
+  if (notificationLink) {
+    const href = notificationLink.href;
+    console.log("🔍 Found notification link, href:", href);
+    
+    // Extract user ID from URL like https://community.pmi.org/profile/josebaratopmp/tab=connections
+    const match = href.match(/\/profile\/([^\/]+)/);
+    if (match && match[1]) {
+      authUserid = match[1];
+      console.log("✅ Extracted auth user ID from notification:", authUserid);
+      
+      // Store in Chrome storage immediately
+      chrome.storage.local.set({ authUserid: authUserid }, () => {
+        console.log("💾 Stored authUserid in chrome.storage.local");
+      });
+      
+      return true;
+    }
+  }
+  return false;
+}
+
+// Try to extract on page load
+document.addEventListener('DOMContentLoaded', () => {
+  if (!authUserid) {
+    console.log("📋 DOMContentLoaded: Attempting to extract auth user ID...");
+    extractAndStoreAuthUserId();
+  }
+});
+
+// Also try immediately if DOM is already loaded
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    if (!authUserid) {
+      console.log("📋 DOM was loading: Extracting auth user ID...");
+      extractAndStoreAuthUserId();
+    }
+  });
+} else {
+  // DOM is already loaded
+  console.log("📋 DOM already loaded: Extracting auth user ID...");
+  extractAndStoreAuthUserId();
+}
+
 // ========== COMBO PROGRESS TRACKING (DATE-INDEPENDENT) ==========
 
 // Get today's date in YYYY-MM-DD format (still used for analytics)
@@ -986,32 +1033,20 @@ async function automationFlow(targetCount, delayMs) {
     debugLog("Starting automation flow...");
     debugLog("Current URL:", window.location.href);
 
-    // Step 0: Extract auth user ID from notification link
-    debugLog("Step 0: Extracting auth user ID...");
-    const notificationLink = document.querySelector("a[data-linktitle='New Connection Request']");
-    if (notificationLink) {
-      const href = notificationLink.href;
-      debugLog("Notification link href:", href);
-
-      // Extract user ID from URL like https://community.pmi.org/profile/josebaratopmp/tab=connections
-      const match = href.match(/\/profile\/([^\/]+)/);
-      if (match && match[1]) {
-        authUserid = match[1];
-        debugLog("Extracted auth user ID:", authUserid);
-
-        // Store in Chrome storage
-        chrome.storage.local.set({ authUserid: authUserid });
-
-        // Send to popup to display
-        chrome.runtime.sendMessage({
-          type: "UPDATE_AUTH_USER",
-          userId: authUserid
-        }).catch(err => {
-          debugLog("Popup not ready yet, will try again later");
-        });
-      }
+    // Step 0: Extract auth user ID from notification link (if not already done)
+    debugLog("Step 0: Ensuring auth user ID is extracted...");
+    if (!authUserid) {
+      console.log("⚠️ authUserid not set yet, extracting from notification...");
+      extractAndStoreAuthUserId();
     } else {
-      console.warn("Notification link not found");
+      console.log("✅ authUserid already set:", authUserid);
+    }
+    
+    // Verify we have authUserid
+    if (!authUserid) {
+      console.error("❌ Could not extract authUserid from page. Make sure you're logged in and the notification is visible.");
+      alert("Could not find your user ID. Please make sure:\n1. You're logged into PMI.org\n2. You have a connection notification visible on the page");
+      return;
     }
 
     // Step 1: Click on profile name (span with id "profileName")
