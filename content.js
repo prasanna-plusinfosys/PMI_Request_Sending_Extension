@@ -455,6 +455,59 @@ function getRandomDelay() {
   return Math.floor(Math.random() * 3000) + 1000; // 1000-4000ms
 }
 
+// Helper: Extract profile data from the profile page
+function extractProfileDataFromPage() {
+  const data = {
+    profile_name: "",
+    company: "",
+    location: "",
+    certifications: "",
+    open_to: ""
+  };
+  
+  try {
+    // Extract profile name
+    const nameElement = document.querySelector('[data-testid="name"]');
+    if (nameElement) {
+      data.profile_name = nameElement.textContent.trim();
+    }
+    
+    // Extract company/industry
+    const companyElement = document.querySelector('[data-testid="companyAndIndustry"]');
+    if (companyElement) {
+      data.company = companyElement.textContent.trim();
+    }
+    
+    // Extract location
+    const locationElement = document.querySelector('[data-testid="location"]');
+    if (locationElement) {
+      data.location = locationElement.textContent.trim();
+    }
+    
+    // Extract certifications (join multiple spans)
+    const certElement = document.querySelector('[data-testid="certifications"]');
+    if (certElement) {
+      const certs = Array.from(certElement.querySelectorAll('span')).map(s => s.textContent.trim());
+      data.certifications = certs.join(', ');
+    }
+    
+    // Extract "Open to" info
+    const openToElement = document.querySelector('[data-testid="open-to"]');
+    if (openToElement) {
+      const spans = Array.from(openToElement.querySelectorAll('span'));
+      if (spans.length > 0) {
+        data.open_to = spans.map(s => s.textContent.trim()).join(', ');
+      }
+    }
+    
+    debugLog("Extracted profile data:", data);
+  } catch (error) {
+    console.error("Error extracting profile data:", error.message);
+  }
+  
+  return data;
+}
+
 // Continue automation after page load
 async function continueAutomation(targetCount, delayMs) {
   debugLog("Continuing automation after page load...");
@@ -774,26 +827,83 @@ async function processNextProfile(delayMs) {
     const profileName = profileLink.textContent.trim();
     const profileUrl = profileLink.href;
 
-    // Check if this profile was already visited (from API check)
-    chrome.storage.local.get(["currentPageVisitedUrls"], (urlResult) => {
-      const visitedUrls = urlResult.currentPageVisitedUrls || [];
+    // === DUAL-CHECK LOGIC ===
+    // Case 1: Both combo-progress AND check-profiles are TRUE → skip entire page
+    // Case 2: Combo-progress TRUE, check-profiles FALSE → visit all and POST requests
+    // Case 3: Combo-progress FALSE → visit those profiles (normal flow)
+    
+    const combo = getIndustryComboFromURL();
+    
+    try {
+      // Get combo-progress status
+      const progressData = await APIManager.getComboProgress(authUserid, combo);
+      const visitedPages = progressData.visited_pages || [];
+      const pageVisitedInDB = visitedPages.includes(getCurrentPageNumber());
       
-      if (visitedUrls.includes(profileUrl)) {
-        debugLog(`⏭️ Profile ${currentIndex + 1} already visited via API check - skipping...`);
+      // Get profile check status
+      chrome.storage.local.get(["currentPageVisitedUrls"], async (urlResult) => {
+        const visitedUrls = urlResult.currentPageVisitedUrls || [];
+        const profileVisitedInDB = visitedUrls.includes(profileUrl);
         
-        // Skip to next profile without navigating
-        chrome.storage.local.get(["currentProfileIndex"], (indexResult) => {
-          const nextIndex = (indexResult.currentProfileIndex || 0) + 1;
-          chrome.storage.local.set({ currentProfileIndex: nextIndex }, () => {
-            setTimeout(() => processNextProfile(delayMs), 500);
+        debugLog(`Profile skip check for ${profileName}:`);
+        debugLog(`  - Page in combo-progress: ${pageVisitedInDB}`);
+        debugLog(`  - Profile in check-profiles: ${profileVisitedInDB}`);
+        
+        // CASE 1: Both TRUE → Skip entire page (already processed)
+        if (pageVisitedInDB && profileVisitedInDB) {
+          debugLog(`✅ CASE 1: Page ${getCurrentPageNumber()} already completed - skipping all remaining profiles`);
+          
+          // Jump to next page or end automation
+          const paginationArrows = document.querySelectorAll(".pagination__arrow");
+          if (paginationArrows.length >= 3) {
+            const nextButton = paginationArrows[2];
+            if (nextButton && !nextButton.hasAttribute("disabled")) {
+              debugLog("Moving to next page...");
+              chrome.storage.local.set({ currentProfileIndex: 0 }, () => {
+                nextButton.click();
+              });
+              return;
+            }
+          }
+          // No next page, end automation
+          console.log("=== AUTOMATION COMPLETE ===");
+          isIteratingProfiles = false;
+          chrome.storage.local.set({ isIteratingProfiles: false });
+          return;
+        }
+        
+        // CASE 2: Page visited in DB but profile NOT in check-profiles → 
+        // This means we visited the page but didn't log all profiles (maybe new profiles added)
+        // Go visit all and POST requests to update DB
+        if (pageVisitedInDB && !profileVisitedInDB) {
+          debugLog(`📝 CASE 2: Page visited but profile not in DB - visiting to log: ${profileName}`);
+          navigateToProfile(profileLink, profileName, result.delayMs || 1000);
+          return;
+        }
+        
+        // CASE 3: Page NOT visited in DB → Visit profiles (normal flow)
+        if (!pageVisitedInDB) {
+          debugLog(`➕ CASE 3: Page not visited - processing profile: ${profileName}`);
+          navigateToProfile(profileLink, profileName, result.delayMs || 1000);
+          return;
+        }
+        
+        // If profile is marked as visited, skip it
+        if (profileVisitedInDB) {
+          debugLog(`⏭️ Profile already visited - skipping...`);
+          chrome.storage.local.get(["currentProfileIndex"], (indexResult) => {
+            const nextIndex = (indexResult.currentProfileIndex || 0) + 1;
+            chrome.storage.local.set({ currentProfileIndex: nextIndex }, () => {
+              setTimeout(() => processNextProfile(result.delayMs || 1000), 500);
+            });
           });
-        });
-        return;
-      }
-
-      // Not visited - proceed with normal flow
-      navigateToProfile(profileLink, profileName, delayMs);
-    });
+          return;
+        }
+      });
+    } catch (error) {
+      debugLog(`⚠️ Error in dual-check logic: ${error.message} - proceeding to visit profile`);
+      navigateToProfile(profileLink, profileName, result.delayMs || 1000);
+    }
   });
 }
 
@@ -833,6 +943,12 @@ async function handleProfileVisit() {
     debugLog(`Waiting ${loadDelay}ms for profile page to load...`);
     await new Promise(resolve => setTimeout(resolve, loadDelay));
 
+    // Extract profile data from the page early (works for all cases)
+    const profileData = extractProfileDataFromPage();
+    const profileUrl = window.location.href;
+    
+    debugLog("Profile data extracted:", profileData);
+
     // Check connection status - three possible states:
     // 1. Connection already requested - has [data-testid="connection-requested"]
     // 2. Connect button available - has button with text "Connect"
@@ -841,7 +957,26 @@ async function handleProfileVisit() {
     const connectionRequested = document.querySelector('[data-testid="connection-requested"]');
 
     if (connectionRequested) {
-      debugLog("⚠️ Connection already requested - skipping this profile");
+      debugLog("⚠️ Connection already requested - logging existing connection to DB");
+      
+      // Log the existing connection to DB
+      let userId = authUserid;
+      if (!userId) {
+        userId = await new Promise((resolve) => {
+          chrome.storage.local.get(["authUserid"], (result) => {
+            resolve(result.authUserid || "unknown-user");
+          });
+        });
+      }
+      
+      // Add profile URL to the data
+      const dataToLog = {
+        ...profileData,
+        profile_url: profileUrl
+      };
+      
+      await APIManager.logRequest(userId, dataToLog);
+      debugLog("✅ Existing connection logged to DB");
       trackProfileVisit('already-requested');
     } else {
       // Look for Connect button
@@ -854,7 +989,25 @@ async function handleProfileVisit() {
         requestWasSent = true;
         // Note: trackRequestSent is called inside sendConnectionRequest after extracting profile data
       } else {
-        debugLog("ℹ️ No Connect button found - skipping this profile");
+        debugLog("ℹ️ No Connect button found - logging as empty profile");
+        
+        // Even empty profiles should be logged to DB
+        let userId = authUserid;
+        if (!userId) {
+          userId = await new Promise((resolve) => {
+            chrome.storage.local.get(["authUserid"], (result) => {
+              resolve(result.authUserid || "unknown-user");
+            });
+          });
+        }
+        
+        const dataToLog = {
+          ...profileData,
+          profile_url: profileUrl
+        };
+        
+        await APIManager.logRequest(userId, dataToLog);
+        debugLog("✅ Empty profile logged to DB");
         trackProfileVisit('empty');
       }
     }
