@@ -392,6 +392,184 @@ app.post('/api/update-connection-accepted', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/requests/:userId/daily/:date
+ * Get all requests sent on a specific day (sent_earlier = false)
+ * Date format: YYYY-MM-DD
+ */
+app.get('/api/requests/:userId/daily/:date', async (req, res) => {
+  try {
+    const { userId, date } = req.params;
+
+    // Validate date format
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Invalid date format. Use YYYY-MM-DD' });
+    }
+
+    const query = `
+      SELECT * FROM connection_requests
+      WHERE request_sending_user_id = $1
+        AND DATE(date_time_of_sending) = $2
+        AND sent_earlier = false
+      ORDER BY date_time_of_sending DESC;
+    `;
+
+    const result = await pool.query(query, [userId, date]);
+
+    res.json({
+      date,
+      user_id: userId,
+      count: result.rows.length,
+      requests: result.rows,
+      stats: {
+        total: result.rows.length,
+        accepted: result.rows.filter(r => r.connection_accepted).length,
+        pending: result.rows.filter(r => r.request_sent && !r.connection_accepted).length,
+      }
+    });
+  } catch (error) {
+    log(`❌ Error in GET /api/requests/:userId/daily/:date: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * GET /api/requests/:userId/stats
+ * Get detailed statistics for a user
+ */
+app.get('/api/requests/:userId/stats', async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    // Overall statistics
+    const statsQuery = `
+      SELECT 
+        COUNT(*) as total,
+        COUNT(CASE WHEN connection_accepted = true THEN 1 END) as accepted,
+        COUNT(CASE WHEN request_sent = true AND connection_accepted = false THEN 1 END) as pending,
+        COUNT(CASE WHEN sent_earlier = false THEN 1 END) as sent_today,
+        COUNT(CASE WHEN sent_earlier = true THEN 1 END) as sent_earlier,
+        COUNT(DISTINCT company) as unique_companies,
+        COUNT(DISTINCT location) as unique_locations,
+        MIN(date_time_of_sending) as first_request,
+        MAX(date_time_of_sending) as last_request
+      FROM connection_requests
+      WHERE request_sending_user_id = $1;
+    `;
+
+    const statsResult = await pool.query(statsQuery, [userId]);
+    const stats = statsResult.rows[0];
+
+    // Top companies
+    const companiesQuery = `
+      SELECT company, COUNT(*) as count
+      FROM connection_requests
+      WHERE request_sending_user_id = $1 AND company IS NOT NULL
+      GROUP BY company
+      ORDER BY count DESC
+      LIMIT 10;
+    `;
+
+    const companiesResult = await pool.query(companiesQuery, [userId]);
+
+    // Top locations
+    const locationsQuery = `
+      SELECT location, COUNT(*) as count
+      FROM connection_requests
+      WHERE request_sending_user_id = $1 AND location IS NOT NULL
+      GROUP BY location
+      ORDER BY count DESC
+      LIMIT 10;
+    `;
+
+    const locationsResult = await pool.query(locationsQuery, [userId]);
+
+    // Daily breakdown (last 30 days)
+    const dailyQuery = `
+      SELECT 
+        DATE(date_time_of_sending) as date,
+        COUNT(*) as total,
+        COUNT(CASE WHEN sent_earlier = false THEN 1 END) as sent_today,
+        COUNT(CASE WHEN connection_accepted = true THEN 1 END) as accepted
+      FROM connection_requests
+      WHERE request_sending_user_id = $1
+        AND date_time_of_sending >= NOW() - INTERVAL '30 days'
+      GROUP BY DATE(date_time_of_sending)
+      ORDER BY date DESC;
+    `;
+
+    const dailyResult = await pool.query(dailyQuery, [userId]);
+
+    res.json({
+      user_id: userId,
+      overall: {
+        total: parseInt(stats.total),
+        accepted: parseInt(stats.accepted),
+        pending: parseInt(stats.pending),
+        sent_today: parseInt(stats.sent_today),
+        sent_earlier: parseInt(stats.sent_earlier),
+        success_rate: stats.total > 0 ? Math.round((stats.accepted / stats.total) * 100) : 0,
+        unique_companies: parseInt(stats.unique_companies),
+        unique_locations: parseInt(stats.unique_locations),
+        first_request: stats.first_request,
+        last_request: stats.last_request,
+      },
+      top_companies: companiesResult.rows.map(r => ({
+        company: r.company,
+        count: parseInt(r.count),
+      })),
+      top_locations: locationsResult.rows.map(r => ({
+        location: r.location,
+        count: parseInt(r.count),
+      })),
+      daily_breakdown: dailyResult.rows.map(r => ({
+        date: r.date,
+        total: parseInt(r.total),
+        sent_today: parseInt(r.sent_today),
+        accepted: parseInt(r.accepted),
+      })),
+    });
+  } catch (error) {
+    log(`❌ Error in GET /api/requests/:userId/stats: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * GET /api/combo-progress/:userId
+ * Get all combo progress for a user
+ */
+app.get('/api/combo-progress/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    const query = `
+      SELECT industry_combo, visited_pages, last_visited
+      FROM combo_progress
+      WHERE request_sending_user_id = $1
+      ORDER BY last_visited DESC;
+    `;
+
+    const result = await pool.query(query, [userId]);
+
+    const combos = result.rows.map(row => ({
+      combo: row.industry_combo,
+      visited_pages: row.visited_pages || [],
+      last_visited: row.last_visited,
+      page_count: (row.visited_pages || []).length,
+    }));
+
+    res.json({
+      user_id: userId,
+      total_combos: combos.length,
+      combos,
+    });
+  } catch (error) {
+    log(`❌ Error in GET /api/combo-progress/:userId: ${error.message}`, 'red');
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // ==================== ERROR HANDLING ====================
 
 app.use((err, req, res, next) => {
@@ -414,8 +592,11 @@ app.listen(PORT, () => {
   log('   POST /api/check-profiles', 'green');
   log('   POST /api/update-connection-accepted', 'green');
   log('   GET  /api/combo-progress/:userId/:combo', 'green');
+  log('   GET  /api/combo-progress/:userId', 'green');
   log('   PUT  /api/combo-progress', 'green');
   log('   GET  /api/requests/:userId', 'green');
+  log('   GET  /api/requests/:userId/daily/:date', 'green');
+  log('   GET  /api/requests/:userId/stats', 'green');
   log('   PUT  /api/requests/:requestId/accept', 'green');
   log('');
 });
