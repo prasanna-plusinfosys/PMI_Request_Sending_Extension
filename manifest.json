@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PMI Request Bot",
-  "version": "2.0",
+  "version": "3.0",
   "description": "Automate connection requests on PMI.org",
   "permissions": [
     "scripting",
@@ -29,6 +29,7 @@
       ],
       "js": [
         "messages.js",
+        "api-manager.js",
         "content.js"
       ]
     }

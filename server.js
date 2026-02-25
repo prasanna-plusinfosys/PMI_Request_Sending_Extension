@@ -17,7 +17,9 @@ const pool = new Pool({
 });
 
 // Middleware
-app.use(cors());
+app.use(cors({
+    origin: '*', // Allow all origins (for development). In production, specify your frontend URL.
+}));
 app.use(express.json());
 
 // Colors for console output
@@ -58,6 +60,10 @@ app.get('/health', (req, res) => {
  */
 app.post('/api/requests', async (req, res) => {
   try {
+    log(`\n📨 POST /api/requests received`, 'yellow');
+    log(`Headers: ${JSON.stringify(req.headers)}`, 'blue');
+    log(`Raw body: ${JSON.stringify(req.body)}`, 'blue');
+    
     const {
       request_sending_user_id,
       profile_name,
@@ -68,10 +74,22 @@ app.post('/api/requests', async (req, res) => {
       profile_url,
     } = req.body;
 
+    log(`Extracted fields:`, 'blue');
+    log(`  - request_sending_user_id: ${request_sending_user_id}`, 'blue');
+    log(`  - profile_name: ${profile_name}`, 'blue');
+    log(`  - profile_url: ${profile_url}`, 'blue');
+    log(`  - company: ${company}`, 'blue');
+    log(`  - location: ${location}`, 'blue');
+
     // Validate required fields
     if (!request_sending_user_id || !profile_name || !profile_url) {
+      log(`❌ Validation failed:`, 'red');
+      log(`  - request_sending_user_id: ${!!request_sending_user_id}`, 'red');
+      log(`  - profile_name: ${!!profile_name}`, 'red');
+      log(`  - profile_url: ${!!profile_url}`, 'red');
       return res.status(400).json({
         error: 'Missing required fields: request_sending_user_id, profile_name, profile_url',
+        received: { request_sending_user_id, profile_name, profile_url },
       });
     }
 

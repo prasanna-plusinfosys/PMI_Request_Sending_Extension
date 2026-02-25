@@ -45,56 +45,66 @@ function getIndustryComboFromURL(url = window.location.href) {
 
 // Initialize or update combo tracking (persistent, date-independent)
 async function initComboTracking() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(['comboProgress'], (result) => {
-      const comboProgress = result.comboProgress || {};
-      const combo = getIndustryComboFromURL();
-      debugLog(`Initializing tracking for combo: "${combo}"`);
-      // Initialize this combo's entry if it doesn't exist
-      if (!comboProgress[combo]) {
-        comboProgress[combo] = {
-          visitedPages: [],
-          lastVisited: new Date().toISOString(),
-          totalRequests: 0
-        };
-      } else {
-        // Update last visited time
-        comboProgress[combo].lastVisited = new Date().toISOString();
-      }
-      chrome.storage.local.set({ comboProgress }, () => {
-        debugLog(`Combo tracking initialized: ${combo}`);
-        debugLog(`  Visited pages (all-time): [${comboProgress[combo].visitedPages.join(', ')}]`);
-        debugLog(`  Total requests: ${comboProgress[combo].totalRequests}`);
-        resolve(comboProgress[combo]);
+  const combo = getIndustryComboFromURL();
+  debugLog(`Initializing tracking for combo: "${combo}"`);
+  
+  // Ensure authUserid is set
+  let userId = authUserid;
+  if (!userId) {
+    debugLog("Getting authUserid from storage for combo tracking...");
+    userId = await new Promise((resolve) => {
+      chrome.storage.local.get(["authUserid"], (result) => {
+        const id = result.authUserid || "unknown-user";
+        resolve(id);
       });
     });
-  });
+    authUserid = userId; // Update the global as well
+  }
+  
+  debugLog(`Using userId for combo tracking: ${userId}`);
+  
+  // Get from API if available, otherwise fallback to localStorage
+  const data = await APIManager.getComboProgress(userId, combo);
+  
+  debugLog(`Combo tracking initialized: ${combo}`);
+  debugLog(`  Visited pages (all-time): [${data.visited_pages.join(', ')}]`);
+  
+  return data;
 }
 
 
 // Mark a page as visited for current combo (persistent)
-function markPageAsVisited(pageNumber) {
-  chrome.storage.local.get(['comboProgress'], (result) => {
-    const comboProgress = result.comboProgress || {};
-    const combo = getIndustryComboFromURL();
-    if (!comboProgress[combo]) {
-      comboProgress[combo] = {
-        visitedPages: [],
-        lastVisited: new Date().toISOString(),
-        totalRequests: 0
-      };
-    }
-    // Add page to visited list if not already there
-    if (!comboProgress[combo].visitedPages.includes(pageNumber)) {
-      comboProgress[combo].visitedPages.push(pageNumber);
-      comboProgress[combo].visitedPages.sort((a, b) => a - b);
-      debugLog(`✓ Marked page ${pageNumber} as visited for combo: ${combo}`);
-    } else {
-      debugLog(`ℹ️ Page ${pageNumber} already marked as visited for combo: ${combo}`);
-    }
-    comboProgress[combo].lastVisited = new Date().toISOString();
-    chrome.storage.local.set({ comboProgress });
-  });
+async function markPageAsVisited(pageNumber) {
+  const combo = getIndustryComboFromURL();
+  
+  // Ensure authUserid is set
+  let userId = authUserid;
+  if (!userId) {
+    debugLog("Getting authUserid from storage for marking page visited...");
+    userId = await new Promise((resolve) => {
+      chrome.storage.local.get(["authUserid"], (result) => {
+        const id = result.authUserid || "unknown-user";
+        resolve(id);
+      });
+    });
+    authUserid = userId;
+  }
+  
+  // Get current visited pages
+  const current = await APIManager.getComboProgress(userId, combo);
+  let visitedPages = current.visited_pages || [];
+  
+  // Add page if not already there
+  if (!visitedPages.includes(pageNumber)) {
+    visitedPages.push(pageNumber);
+    visitedPages.sort((a, b) => a - b);
+    
+    // Update in API
+    await APIManager.updateComboProgress(userId, combo, visitedPages);
+    debugLog(`✓ Marked page ${pageNumber} as visited for combo: ${combo}`);
+  } else {
+    debugLog(`ℹ️ Page ${pageNumber} already marked as visited for combo: ${combo}`);
+  }
 }
 function incrementComboRequests() {
   chrome.storage.local.get(['comboProgress'], (result) => {
@@ -130,41 +140,42 @@ function getCurrentPageNumber() {
 }
 // Get next unvisited page for current combo (for smart resume)
 async function getNextUnvisitedPage() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(['comboProgress'], (result) => {
-      const comboProgress = result.comboProgress || {};
-      const combo = getIndustryComboFromURL();
-      const currentPage = getCurrentPageNumber();
-      debugLog(`🔍 Checking for next unvisited page - combo: "${combo}", current page: ${currentPage}`);
-      // If no tracking exists for this combo yet, start from current page
-      if (!comboProgress[combo]) {
-        debugLog(`✨ No tracking found for this combo - starting from page ${currentPage}`);
-        resolve(currentPage);
-        return;
+  const combo = getIndustryComboFromURL();
+  const currentPage = getCurrentPageNumber();
+  
+  debugLog(`🔍 Checking for next unvisited page - combo: "${combo}", current page: ${currentPage}`);
+  
+  try {
+    // Get visited pages from API
+    const data = await APIManager.getComboProgress(authUserid, combo);
+    const visitedPages = data.visited_pages || [];
+    
+    debugLog(`📋 Visited pages for this combo (from API): [${visitedPages.join(', ')}]`);
+    
+    // If current page not visited, use it
+    if (!visitedPages.includes(currentPage)) {
+      debugLog(`✓ Current page ${currentPage} not visited - will use it`);
+      return currentPage;
+    }
+    
+    // Find first gap in visited pages (e.g., visited [1,2,5] → resume at 3)
+    for (let page = 1; page <= Math.max(...visitedPages, currentPage) + 1; page++) {
+      if (!visitedPages.includes(page)) {
+        debugLog(`🎯 Found gap - will resume at page ${page}`);
+        return page;
       }
-      const visitedPages = comboProgress[combo].visitedPages || [];
-      debugLog(`📋 Visited pages for this combo (all-time): [${visitedPages.join(', ')}]`);
-      // If current page not visited, use it
-      if (!visitedPages.includes(currentPage)) {
-        debugLog(`✓ Current page ${currentPage} not visited - will use it`);
-        resolve(currentPage);
-        return;
-      }
-      // Find first gap in visited pages (e.g., visited [1,2,5] → resume at 3)
-      for (let page = 1; page <= Math.max(...visitedPages, currentPage) + 1; page++) {
-        if (!visitedPages.includes(page)) {
-          debugLog(`🎯 Found gap - will resume at page ${page}`);
-          resolve(page);
-          return;
-        }
-      }
-      // If no gaps, use next page after last visited
-      const nextPage = visitedPages.length > 0 ? Math.max(...visitedPages) + 1 : currentPage;
-      debugLog(`➡️ No gaps found - will resume at page ${nextPage}`);
-      resolve(nextPage);
-    });
-  });
+    }
+    
+    // If no gaps, use next page after last visited
+    const nextPage = visitedPages.length > 0 ? Math.max(...visitedPages) + 1 : currentPage;
+    debugLog(`➡️ No gaps found - will resume at page ${nextPage}`);
+    return nextPage;
+  } catch (error) {
+    debugLog(`⚠️ Error getting combo progress: ${error.message} - using current page`);
+    return currentPage;
+  }
 }
+
 // ========== END COMBO TRACKING ==========
 
 // ========== ANALYTICS TRACKING ==========
@@ -243,8 +254,41 @@ function trackProfileVisit(outcome) {
 
 
 // Track a sent request with person details
-function trackRequestSent(name, profileUrl, company, location, certifications, openTo) {
+async function trackRequestSent(name, profileUrl, company, location, certifications, openTo) {
   debugLog("🔍 trackRequestSent called:", { name, company, location });
+  
+  // Ensure we have authUserid - if not set, get from storage
+  let userId = authUserid;
+  if (!userId) {
+    debugLog("⚠️ authUserid not set, retrieving from storage...");
+    userId = await new Promise((resolve) => {
+      chrome.storage.local.get(["authUserid"], (result) => {
+        const id = result.authUserid || "unknown-user";
+        debugLog("Retrieved from storage:", id);
+        resolve(id);
+      });
+    });
+  }
+  
+  debugLog("   Using userId for API call:", userId);
+  debugLog("   profileUrl:", profileUrl);
+  
+  if (!profileUrl) {
+    debugLog("❌ ERROR: profileUrl is missing!");
+    return;
+  }
+  
+  // Log to API (PostgreSQL)
+  await APIManager.logRequest(userId, {
+    profile_name: name,
+    profile_url: profileUrl,
+    company: company || "",
+    location: location || "",
+    certifications: certifications || "",
+    open_to: openTo || ""
+  });
+  
+  // Also keep in localStorage for daily analytics (UI updates)
   chrome.storage.local.get(['dailyAnalytics'], (result) => {
     const dailyAnalytics = result.dailyAnalytics || {};
     const today = getTodayDate();
@@ -282,9 +326,6 @@ function trackRequestSent(name, profileUrl, company, location, certifications, o
         debugLog(`✅ Saved! sentTo count: ${dailyAnalytics[today].sentTo.length}`);
       }
       debugLog(`📊 Tracked request sent to ${name}`);
-
-      // Increment total requests for this combo
-      incrementComboRequests();
     });
   });
 }
@@ -596,6 +637,21 @@ async function processNextProfile(delayMs) {
     const profileLinks = document.querySelectorAll("a.usercard__name");
     debugLog("Total profiles found on page:", profileLinks.length);
 
+    // Check visited profiles using API on first iteration
+    if (currentIndex === 0 && profileLinks.length > 0) {
+      debugLog("🔍 Checking which profiles have been visited...");
+      const profileUrls = Array.from(profileLinks).map(link => link.href).filter(url => url);
+      
+      if (profileUrls.length > 0) {
+        const checkResult = await APIManager.checkProfiles(authUserid, profileUrls);
+        debugLog("📊 Profile check result:", checkResult);
+        
+        // Store visited profile URLs for quick lookup
+        chrome.storage.local.set({ currentPageVisitedUrls: checkResult.visited });
+        debugLog(`✅ Will skip ${checkResult.visited.length} visited profiles, process ${checkResult.unvisited.length} new profiles`);
+      }
+    }
+
     if (currentIndex >= profileLinks.length) {
       debugLog("=== END OF PROFILES ON CURRENT PAGE ===");
       debugLog(`Index ${currentIndex} >= Length ${profileLinks.length}`);
@@ -611,7 +667,7 @@ async function processNextProfile(delayMs) {
 
           // Mark current page as visited before moving
           const currentPage = getCurrentPageNumber();
-          markPageAsVisited(currentPage);
+          await markPageAsVisited(currentPage);
           debugLog(`📊 Completed page ${currentPage} - marked as visited`);
 
           // Reset profile index for new page and get delayMs
@@ -626,20 +682,25 @@ async function processNextProfile(delayMs) {
 
             // Check if the new page is already visited (gap skip)
             const newCurrentPage = getCurrentPageNumber();
-            chrome.storage.local.get(['comboProgress'], (progressResult) => {
-              const comboProgress = progressResult.comboProgress || {};
-              const combo = getIndustryComboFromURL();
-              const visitedPages = (comboProgress[combo] && comboProgress[combo].visitedPages) || [];
+            const combo = getIndustryComboFromURL();
+            
+            // Check if the new page is already visited (gap skip) using API
+            try {
+              const progressData = await APIManager.getComboProgress(authUserid, combo);
+              const visitedPages = progressData.visited_pages || [];
 
               if (visitedPages.includes(newCurrentPage)) {
-                debugLog(`⏭️ Page ${newCurrentPage} already visited - auto-skipping to next...`);
+                debugLog(`⏭️ Page ${newCurrentPage} already visited (via API) - auto-skipping to next...`);
                 // Recursively process (will check next page, skip if needed, etc.)
                 processNextProfile(delayMs);
               } else {
-                debugLog(`✓ Page ${newCurrentPage} not visited - resuming automation`);
+                debugLog(`✓ Page ${newCurrentPage} not visited (from API) - resuming automation`);
                 processNextProfile(delayMs);
               }
-            });
+            } catch (error) {
+              debugLog(`⚠️ Error checking page on API: ${error.message} - continuing anyway`);
+              processNextProfile(delayMs);
+            }
           });
 
           return;
@@ -664,24 +725,52 @@ async function processNextProfile(delayMs) {
 
     const profileLink = profileLinks[currentIndex];
     const profileName = profileLink.textContent.trim();
+    const profileUrl = profileLink.href;
 
-    // Scroll the profile into view
-    debugLog("Scrolling profile into view...");
-    profileLink.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // Check if this profile was already visited (from API check)
+    chrome.storage.local.get(["currentPageVisitedUrls"], (urlResult) => {
+      const visitedUrls = urlResult.currentPageVisitedUrls || [];
+      
+      if (visitedUrls.includes(profileUrl)) {
+        debugLog(`⏭️ Profile ${currentIndex + 1} already visited via API check - skipping...`);
+        
+        // Skip to next profile without navigating
+        chrome.storage.local.get(["currentProfileIndex"], (indexResult) => {
+          const nextIndex = (indexResult.currentProfileIndex || 0) + 1;
+          chrome.storage.local.set({ currentProfileIndex: nextIndex }, () => {
+            setTimeout(() => processNextProfile(delayMs), 500);
+          });
+        });
+        return;
+      }
 
-    // Small delay after scroll for visibility
-    await new Promise(resolve => setTimeout(resolve, 500));
-
-    // Use random delay before clicking
-    const randomDelay = getRandomDelay();
-    debugLog(`ACTION: Clicking profile ${currentIndex + 1}/${profileLinks.length}: ${profileName} (delay: ${randomDelay}ms)`);
-
-    await new Promise(resolve => setTimeout(resolve, randomDelay));
-
-    // Click the profile - this WILL cause navigation
-    profileLink.click();
-    // The script will die here, and resume in handleProfileVisit after load
+      // Not visited - proceed with normal flow
+      navigateToProfile(profileLink, profileName, delayMs);
+    });
   });
+}
+
+// Helper function to navigate to profile
+async function navigateToProfile(profileLink, profileName, delayMs) {
+  try {
+    debugLog(`Navigating to profile: ${profileName}`);
+    
+    // Add a small delay before clicking to space out requests
+    await new Promise(resolve => setTimeout(resolve, getRandomDelay()));
+    
+    // Click the profile link
+    profileLink.click();
+    debugLog(`✓ Clicked profile link for ${profileName}`);
+  } catch (error) {
+    console.error("Error navigating to profile:", error.message);
+    // Continue with next profile on error
+    chrome.storage.local.get(["currentProfileIndex"], (result) => {
+      const nextIndex = (result.currentProfileIndex || 0) + 1;
+      chrome.storage.local.set({ currentProfileIndex: nextIndex }, () => {
+        setTimeout(() => processNextProfile(delayMs), 500);
+      });
+    });
+  }
 }
 
 // Handle what happens when we land on a profile page during iteration
@@ -867,8 +956,8 @@ async function sendConnectionRequest(connectButton) {
     debugLog("  Certifications:", certifications);
     debugLog("  Open To:", openTo);
 
-    // Track this request with all profile details
-    trackRequestSent(name, profileUrl, company, location, certifications, openTo);
+    // Track this request with all profile details (API + localStorage)
+    await trackRequestSent(name, profileUrl, company, location, certifications, openTo);
 
     // Increment request count in storage
     chrome.storage.local.get(["requestCount"], (result) => {
