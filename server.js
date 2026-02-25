@@ -142,6 +142,8 @@ app.post('/api/check-profiles', async (req, res) => {
   try {
     const { request_sending_user_id, profile_urls } = req.body;
 
+   
+
     if (!request_sending_user_id || !Array.isArray(profile_urls) || profile_urls.length === 0) {
       return res.status(400).json({
         error: 'Missing or invalid fields: request_sending_user_id, profile_urls (array)',
@@ -153,16 +155,19 @@ app.post('/api/check-profiles', async (req, res) => {
       SELECT profile_url 
       FROM connection_requests 
       WHERE request_sending_user_id = $1 
-        AND profile_url = ANY(ARRAY[$2])
+        AND profile_url = ANY($2)
         AND request_sent = true;
     `;
-    console.log('Checking profiles with query:', query);   
+    
+
     const result = await pool.query(query, [request_sending_user_id, profile_urls]);
+    
+    // log(`Query returned ${result.rows.length} matching rows`, 'green');
+    
     const visited = result.rows.map((row) => row.profile_url);
     const unvisited = profile_urls.filter((url) => !visited.includes(url));
-    console.log('Visited profiles:', visited);
-    console.log('Unvisited profiles:', unvisited);
-  
+    
+    
     res.json({
       visited,
       unvisited,

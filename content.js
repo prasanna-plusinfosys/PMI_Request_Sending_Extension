@@ -749,6 +749,43 @@ async function processNextProfile(delayMs) {
         // Store visited profile URLs for quick lookup
         chrome.storage.local.set({ currentPageVisitedUrls: checkResult.visited });
         debugLog(`✅ Will skip ${checkResult.visited.length} visited profiles, process ${checkResult.unvisited.length} new profiles`);
+        
+        // === CASE 1: ALL profiles on this page are visited ===
+        if (checkResult.unvisited.length === 0 && profileUrls.length > 0) {
+          debugLog(`✅ CASE 1: ALL ${profileUrls.length} profiles already visited - skipping entire page`);
+          
+          // Mark this page as visited
+          const currentPage = getCurrentPageNumber();
+          await markPageAsVisited(currentPage);
+          debugLog(`✅ Marked page ${currentPage} as visited`);
+          
+          // Try to go to next page automatically
+          const paginationArrows = document.querySelectorAll(".pagination__arrow");
+          if (paginationArrows.length >= 3) {
+            const nextButton = paginationArrows[2];
+            if (nextButton && !nextButton.hasAttribute("disabled")) {
+              debugLog(`📄 Moving to next page from page ${currentPage}`);
+              chrome.storage.local.set({ currentProfileIndex: 0 }, async () => {
+                debugLog("Clicking next button...");
+                nextButton.click();
+                // Wait for new page to load before processing
+                await new Promise(resolve => setTimeout(resolve, 3000));
+                debugLog("New page loaded, continuing...");
+                processNextProfile(result.delayMs || 1000);
+              });
+              return; // Exit early - don't process individual profiles
+            }
+          }
+          
+          // No next page - automation complete
+          console.log("=== AUTOMATION COMPLETE ===");
+          isIteratingProfiles = false;
+          chrome.storage.local.set({ isIteratingProfiles: false });
+          chrome.runtime.sendMessage({
+            type: "AUTOMATION_COMPLETE"
+          }).catch(err => console.log("Popup closed"));
+          return;
+        }
       }
     }
 
@@ -827,10 +864,11 @@ async function processNextProfile(delayMs) {
     const profileName = profileLink.textContent.trim();
     const profileUrl = profileLink.href;
 
-    // === DUAL-CHECK LOGIC ===
-    // Case 1: Both combo-progress AND check-profiles are TRUE → skip entire page
-    // Case 2: Combo-progress TRUE, check-profiles FALSE → visit all and POST requests
-    // Case 3: Combo-progress FALSE → visit those profiles (normal flow)
+    // === INDIVIDUAL PROFILE CHECK ===
+    // By this point, Case 1 (all visited) was already handled upfront
+    // Now just check:
+    // Case 2: Page visited but this profile not in DB → visit and log
+    // Case 3: Page not visited → visit profile normally
     
     const combo = getIndustryComboFromURL();
     
@@ -845,52 +883,26 @@ async function processNextProfile(delayMs) {
         const visitedUrls = urlResult.currentPageVisitedUrls || [];
         const profileVisitedInDB = visitedUrls.includes(profileUrl);
         
-        debugLog(`Profile skip check for ${profileName}:`);
-        debugLog(`  - Page in combo-progress: ${pageVisitedInDB}`);
-        debugLog(`  - Profile in check-profiles: ${profileVisitedInDB}`);
+        debugLog(`Profile check for ${profileName}: Page visited=${pageVisitedInDB}, Profile visited=${profileVisitedInDB}`);
         
-        // CASE 1: Both TRUE → Skip entire page (already processed)
-        if (pageVisitedInDB && profileVisitedInDB) {
-          debugLog(`✅ CASE 1: Page ${getCurrentPageNumber()} already completed - skipping all remaining profiles`);
-          
-          // Jump to next page or end automation
-          const paginationArrows = document.querySelectorAll(".pagination__arrow");
-          if (paginationArrows.length >= 3) {
-            const nextButton = paginationArrows[2];
-            if (nextButton && !nextButton.hasAttribute("disabled")) {
-              debugLog("Moving to next page...");
-              chrome.storage.local.set({ currentProfileIndex: 0 }, () => {
-                nextButton.click();
-              });
-              return;
-            }
-          }
-          // No next page, end automation
-          console.log("=== AUTOMATION COMPLETE ===");
-          isIteratingProfiles = false;
-          chrome.storage.local.set({ isIteratingProfiles: false });
-          return;
-        }
-        
-        // CASE 2: Page visited in DB but profile NOT in check-profiles → 
-        // This means we visited the page but didn't log all profiles (maybe new profiles added)
-        // Go visit all and POST requests to update DB
+        // CASE 2: Page visited in DB but this profile NOT in check-profiles 
+        // (Possible: new profiles added after page was visited)
         if (pageVisitedInDB && !profileVisitedInDB) {
-          debugLog(`📝 CASE 2: Page visited but profile not in DB - visiting to log: ${profileName}`);
+          debugLog(`📝 CASE 2: Page visited but profile missing - visiting to log: ${profileName}`);
           navigateToProfile(profileLink, profileName, result.delayMs || 1000);
           return;
         }
         
-        // CASE 3: Page NOT visited in DB → Visit profiles (normal flow)
+        // CASE 3: Page NOT visited in DB → Visit this profile
         if (!pageVisitedInDB) {
           debugLog(`➕ CASE 3: Page not visited - processing profile: ${profileName}`);
           navigateToProfile(profileLink, profileName, result.delayMs || 1000);
           return;
         }
         
-        // If profile is marked as visited, skip it
+        // If we get here, page was visited and profile is in DB - skip it
         if (profileVisitedInDB) {
-          debugLog(`⏭️ Profile already visited - skipping...`);
+          debugLog(`⏭️ Profile already visited - skipping`);
           chrome.storage.local.get(["currentProfileIndex"], (indexResult) => {
             const nextIndex = (indexResult.currentProfileIndex || 0) + 1;
             chrome.storage.local.set({ currentProfileIndex: nextIndex }, () => {
@@ -901,7 +913,7 @@ async function processNextProfile(delayMs) {
         }
       });
     } catch (error) {
-      debugLog(`⚠️ Error in dual-check logic: ${error.message} - proceeding to visit profile`);
+      debugLog(`⚠️ Error in profile check: ${error.message} - proceeding to visit`);
       navigateToProfile(profileLink, profileName, result.delayMs || 1000);
     }
   });
