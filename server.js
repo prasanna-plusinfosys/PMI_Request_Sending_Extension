@@ -444,15 +444,15 @@ app.get('/api/requests/:userId/stats', async (req, res) => {
     // Overall statistics
     const statsQuery = `
       SELECT 
-        COUNT(*) as total,
-        COUNT(CASE WHEN connection_accepted = true THEN 1 END) as accepted,
-        COUNT(CASE WHEN request_sent = true AND connection_accepted = false THEN 1 END) as pending,
-        COUNT(CASE WHEN sent_earlier = false THEN 1 END) as sent_today,
-        COUNT(CASE WHEN sent_earlier = true THEN 1 END) as sent_earlier,
-        COUNT(DISTINCT company) as unique_companies,
-        COUNT(DISTINCT location) as unique_locations,
-        MIN(date_time_of_sending) as first_request,
-        MAX(date_time_of_sending) as last_request
+      COUNT(*) as total,
+      COUNT(CASE WHEN connection_accepted = true THEN 1 END) as accepted,
+      COUNT(CASE WHEN request_sent = true AND connection_accepted = false THEN 1 END) as pending,
+      COUNT(CASE WHEN sent_earlier = false AND DATE(date_time_of_sending) = CURRENT_DATE THEN 1 END) as sent_today,
+      COUNT(CASE WHEN sent_earlier = true THEN 1 END) as sent_earlier,
+      COUNT(DISTINCT company) as unique_companies,
+      COUNT(DISTINCT location) as unique_locations,
+      MIN(date_time_of_sending) as first_request,
+      MAX(date_time_of_sending) as last_request
       FROM connection_requests
       WHERE request_sending_user_id = $1;
     `;

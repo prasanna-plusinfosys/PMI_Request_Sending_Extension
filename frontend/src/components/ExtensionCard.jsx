@@ -11,9 +11,10 @@ export function ExtensionCard({ extension, onSelect }) {
       const data = await api.getUserStats(extension.userId);
       setStats(data.overall);
       setLoading(false);
+         console.log('stats', data.overall);
     };
     fetchStats();
-
+ 
     // Refresh every 30 seconds
     const interval = setInterval(fetchStats, 30000);
     return () => clearInterval(interval);
