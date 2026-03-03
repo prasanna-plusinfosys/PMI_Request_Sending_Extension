@@ -38,6 +38,15 @@ let currentStep = 0;
 let authUserid = null;
 let isIteratingProfiles = false;
 
+// Load from storage immediately
+chrome.storage.local.get(["authUserid"], (result) => {
+  if (result.authUserid) {
+    authUserid = result.authUserid;
+    console.log("📂 Loaded authUserid from storage:", authUserid);
+  }
+});
+
+
 
 // ========== AUTO-EXTRACT AUTH USER ID ON PAGE LOAD ==========
 // Try to extract authUserid from notification link immediately
@@ -63,6 +72,84 @@ function extractAndStoreAuthUserId() {
   }
   return false;
 }
+
+// ========== MANUAL AUTH ID PROMPT ==========
+function showAuthIdPrompt() {
+  return new Promise((resolve) => {
+    // Create overlay
+    const overlay = document.createElement('div');
+    overlay.id = 'pmi-auth-id-prompt-overlay';
+    overlay.style.cssText = `
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.7);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 10000;
+    `;
+
+    // Create modal
+    const modal = document.createElement('div');
+    modal.style.cssText = `
+      background: white;
+      padding: 25px;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+      width: 450px;
+      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      text-align: left;
+    `;
+
+    modal.innerHTML = `
+      <h2 style="margin-top: 0; color: #1a1a1a; font-size: 20px;">Authentication Required</h2>
+      <p style="color: #444; font-size: 14px; line-height: 1.5;">Could not automatically find your PMI User ID. This ID is necessary to track your requests correctly in the database.</p>
+      <p style="color: #444; font-size: 14px; font-weight: 500; margin-top: 15px;">Please enter your Profile ID:</p>
+      <p style="color: #666; font-size: 12px; margin-top: -10px;">(This is the username in your profile URL, e.g., <b>community.pmi.org/profile/<u>josebaratopmp</u></b>)</p>
+      <input type="text" id="pmi-auth-id-input" placeholder="e.g. josebaratopmp" style="width: 100%; padding: 12px; margin: 15px 0; border: 2px solid #ddd; border-radius: 6px; box-sizing: border-box; font-size: 16px;">
+      <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 10px;">
+        <button id="pmi-auth-id-cancel" style="padding: 10px 20px; background: #f5f5f5; color: #333; border: 1px solid #ddd; border-radius: 6px; cursor: pointer; font-weight: 500;">Cancel</button>
+        <button id="pmi-auth-id-submit" style="padding: 10px 20px; background: #CC0000; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Save & Continue</button>
+      </div>
+    `;
+
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+
+    // Focus input
+    const input = document.getElementById('pmi-auth-id-input');
+    setTimeout(() => input.focus(), 100);
+
+    // Handle buttons
+    document.getElementById('pmi-auth-id-cancel').onclick = () => {
+      document.body.removeChild(overlay);
+      resolve(null);
+    };
+
+    document.getElementById('pmi-auth-id-submit').onclick = () => {
+      const value = input.value.trim();
+      if (value) {
+        authUserid = value;
+        chrome.storage.local.set({ authUserid: value }, () => {
+          console.log("💾 Manually stored authUserid:", value);
+          document.body.removeChild(overlay);
+          resolve(value);
+        });
+      } else {
+        input.style.borderColor = 'red';
+      }
+    };
+
+    // Handle Enter key
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') document.getElementById('pmi-auth-id-submit').click();
+    };
+  });
+}
+
 
 // Try to extract on page load
 document.addEventListener('DOMContentLoaded', () => {
@@ -1273,21 +1360,37 @@ async function automationFlow(targetCount, delayMs) {
     debugLog("Starting automation flow...");
     debugLog("Current URL:", window.location.href);
 
-    // Step 0: Extract auth user ID from notification link (if not already done)
+    // Step 0: Ensure auth user ID is available
     debugLog("Step 0: Ensuring auth user ID is extracted...");
+
+    // 1. Check current memory
     if (!authUserid) {
-      console.log("⚠️ authUserid not set yet, extracting from notification...");
-      extractAndStoreAuthUserId();
-    } else {
-      console.log("✅ authUserid already set:", authUserid);
+      // 2. Try storage
+      const storageResult = await new Promise(r => chrome.storage.local.get(["authUserid"], r));
+      if (storageResult.authUserid) {
+        authUserid = storageResult.authUserid;
+        console.log("✅ Using authUserid from storage:", authUserid);
+      }
     }
 
-    // Verify we have authUserid
+    // 3. Try extraction from page if still null
     if (!authUserid) {
-      console.error("❌ Could not extract authUserid from page. Make sure you're logged in and the notification is visible.");
-      alert("Could not find your user ID. Please make sure:\n1. You're logged into PMI.org\n2. You have a connection notification visible on the page");
+      console.log("⚠️ authUserid not in storage, extracting from notification...");
+      extractAndStoreAuthUserId();
+    }
+
+    // 4. Show prompt if still null
+    if (!authUserid) {
+      console.log("🚩 authUserid still missing - showing manual prompt");
+      authUserid = await showAuthIdPrompt();
+    }
+
+    // Final verification
+    if (!authUserid) {
+      console.error("❌ Automation aborted: authUserid is required.");
       return;
     }
+
 
     // Step 1: Click on profile name (span with id "profileName")
     debugLog("Step 1: Clicking on profile name...");
