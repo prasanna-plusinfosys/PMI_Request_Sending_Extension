@@ -102,7 +102,6 @@ app.post('/api/requests', async (req, res) => {
       ON CONFLICT (profile_url) DO UPDATE SET
         request_sent = true,
         sent_earlier = COALESCE(EXCLUDED.sent_earlier, connection_requests.sent_earlier),
-        date_time_of_sending = NOW(),
         updated_at = CURRENT_TIMESTAMP
       RETURNING id, created_at, updated_at;
     `;

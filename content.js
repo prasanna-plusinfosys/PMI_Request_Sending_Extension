@@ -6,11 +6,38 @@ function debugLog(...args) { if (DEBUG) console.log(...args); }
 console.log("Content script loaded");
 debugLog("Current URL:", window.location.href);
 
+// ========== 404 PAGE HANDLING ==========
+function checkAndHandle404() {
+  const is404Url = window.location.href.toLowerCase().includes('community.pmi.org/404');
+
+  // Also check for the specific 404 element provided by the user
+  const subhead = document.querySelector('h2.subhead1');
+  const has404Text = subhead && subhead.textContent.includes('The page you are looking for cannot be found.');
+
+  if (is404Url || has404Text) {
+    console.log("🚩 404 Page detected! Going back to previous page...");
+    window.history.back();
+    return true;
+  }
+  return false;
+}
+
+// Run 404 check immediately and on DOM content loaded
+if (checkAndHandle404()) {
+  // Stop further execution if we're navigating back
+  throw new Error("404 detected, stopping script execution.");
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  checkAndHandle404();
+});
+
 let automationRunning = false;
 let automationPaused = false;
 let currentStep = 0;
 let authUserid = null;
 let isIteratingProfiles = false;
+
 
 // ========== AUTO-EXTRACT AUTH USER ID ON PAGE LOAD ==========
 // Try to extract authUserid from notification link immediately
@@ -19,18 +46,18 @@ function extractAndStoreAuthUserId() {
   if (notificationLink) {
     const href = notificationLink.href;
     console.log("🔍 Found notification link, href:", href);
-    
+
     // Extract user ID from URL like https://community.pmi.org/profile/josebaratopmp/tab=connections
     const match = href.match(/\/profile\/([^\/]+)/);
     if (match && match[1]) {
       authUserid = match[1];
       console.log("✅ Extracted auth user ID from notification:", authUserid);
-      
+
       // Store in Chrome storage immediately
       chrome.storage.local.set({ authUserid: authUserid }, () => {
         console.log("💾 Stored authUserid in chrome.storage.local");
       });
-      
+
       return true;
     }
   }
@@ -94,7 +121,7 @@ function getIndustryComboFromURL(url = window.location.href) {
 async function initComboTracking() {
   const combo = getIndustryComboFromURL();
   debugLog(`Initializing tracking for combo: "${combo}"`);
-  
+
   // Ensure authUserid is set
   let userId = authUserid;
   if (!userId) {
@@ -107,15 +134,15 @@ async function initComboTracking() {
     });
     authUserid = userId; // Update the global as well
   }
-  
+
   debugLog(`Using userId for combo tracking: ${userId}`);
-  
+
   // Get from API if available, otherwise fallback to localStorage
   const data = await APIManager.getComboProgress(userId, combo);
-  
+
   debugLog(`Combo tracking initialized: ${combo}`);
   debugLog(`  Visited pages (all-time): [${data.visited_pages.join(', ')}]`);
-  
+
   return data;
 }
 
@@ -123,7 +150,7 @@ async function initComboTracking() {
 // Mark a page as visited for current combo (persistent)
 async function markPageAsVisited(pageNumber) {
   const combo = getIndustryComboFromURL();
-  
+
   // Ensure authUserid is set
   let userId = authUserid;
   if (!userId) {
@@ -136,16 +163,16 @@ async function markPageAsVisited(pageNumber) {
     });
     authUserid = userId;
   }
-  
+
   // Get current visited pages
   const current = await APIManager.getComboProgress(userId, combo);
   let visitedPages = current.visited_pages || [];
-  
+
   // Add page if not already there
   if (!visitedPages.includes(pageNumber)) {
     visitedPages.push(pageNumber);
     visitedPages.sort((a, b) => a - b);
-    
+
     // Update in API
     await APIManager.updateComboProgress(userId, combo, visitedPages);
     debugLog(`✓ Marked page ${pageNumber} as visited for combo: ${combo}`);
@@ -189,22 +216,22 @@ function getCurrentPageNumber() {
 async function getNextUnvisitedPage() {
   const combo = getIndustryComboFromURL();
   const currentPage = getCurrentPageNumber();
-  
+
   debugLog(`🔍 Checking for next unvisited page - combo: "${combo}", current page: ${currentPage}`);
-  
+
   try {
     // Get visited pages from API
     const data = await APIManager.getComboProgress(authUserid, combo);
     const visitedPages = data.visited_pages || [];
-    
+
     debugLog(`📋 Visited pages for this combo (from API): [${visitedPages.join(', ')}]`);
-    
+
     // If current page not visited, use it
     if (!visitedPages.includes(currentPage)) {
       debugLog(`✓ Current page ${currentPage} not visited - will use it`);
       return currentPage;
     }
-    
+
     // Find first gap in visited pages (e.g., visited [1,2,5] → resume at 3)
     for (let page = 1; page <= Math.max(...visitedPages, currentPage) + 1; page++) {
       if (!visitedPages.includes(page)) {
@@ -212,7 +239,7 @@ async function getNextUnvisitedPage() {
         return page;
       }
     }
-    
+
     // If no gaps, use next page after last visited
     const nextPage = visitedPages.length > 0 ? Math.max(...visitedPages) + 1 : currentPage;
     debugLog(`➡️ No gaps found - will resume at page ${nextPage}`);
@@ -306,7 +333,7 @@ function trackProfileVisit(outcome) {
 // Track a sent request with person details
 async function trackRequestSent(name, profileUrl, company, location, certifications, openTo) {
   debugLog("🔍 trackRequestSent called:", { name, company, location });
-  
+
   // Ensure we have authUserid - if not set, get from storage
   let userId = authUserid;
   if (!userId) {
@@ -319,15 +346,15 @@ async function trackRequestSent(name, profileUrl, company, location, certificati
       });
     });
   }
-  
+
   debugLog("   Using userId for API call:", userId);
   debugLog("   profileUrl:", profileUrl);
-  
+
   if (!profileUrl) {
     debugLog("❌ ERROR: profileUrl is missing!");
     return;
   }
-  
+
   // Log to API (PostgreSQL)
   await APIManager.logRequest(userId, {
     profile_name: name,
@@ -338,7 +365,7 @@ async function trackRequestSent(name, profileUrl, company, location, certificati
     open_to: openTo || "",
     sent_earlier: false  // Fresh request sent TODAY
   });
-  
+
   // Also keep in localStorage for daily analytics (UI updates)
   chrome.storage.local.get(['dailyAnalytics'], (result) => {
     const dailyAnalytics = result.dailyAnalytics || {};
@@ -468,33 +495,33 @@ function extractProfileDataFromPage() {
     certifications: "",
     open_to: ""
   };
-  
+
   try {
     // Extract profile name
     const nameElement = document.querySelector('[data-testid="name"]');
     if (nameElement) {
       data.profile_name = nameElement.textContent.trim();
     }
-    
+
     // Extract company/industry
     const companyElement = document.querySelector('[data-testid="companyAndIndustry"]');
     if (companyElement) {
       data.company = companyElement.textContent.trim();
     }
-    
+
     // Extract location
     const locationElement = document.querySelector('[data-testid="location"]');
     if (locationElement) {
       data.location = locationElement.textContent.trim();
     }
-    
+
     // Extract certifications (join multiple spans)
     const certElement = document.querySelector('[data-testid="certifications"]');
     if (certElement) {
       const certs = Array.from(certElement.querySelectorAll('span')).map(s => s.textContent.trim());
       data.certifications = certs.join(', ');
     }
-    
+
     // Extract "Open to" info
     const openToElement = document.querySelector('[data-testid="open-to"]');
     if (openToElement) {
@@ -503,12 +530,12 @@ function extractProfileDataFromPage() {
         data.open_to = spans.map(s => s.textContent.trim()).join(', ');
       }
     }
-    
+
     debugLog("Extracted profile data:", data);
   } catch (error) {
     console.error("Error extracting profile data:", error.message);
   }
-  
+
   return data;
 }
 
@@ -745,24 +772,24 @@ async function processNextProfile(delayMs) {
     if (currentIndex === 0 && profileLinks.length > 0) {
       debugLog("🔍 Checking which profiles have been visited...");
       const profileUrls = Array.from(profileLinks).map(link => link.href).filter(url => url);
-      
+
       if (profileUrls.length > 0) {
         const checkResult = await APIManager.checkProfiles(authUserid, profileUrls);
         debugLog("📊 Profile check result:", checkResult);
-        
+
         // Store visited profile URLs for quick lookup
         chrome.storage.local.set({ currentPageVisitedUrls: checkResult.visited });
         debugLog(`✅ Will skip ${checkResult.visited.length} visited profiles, process ${checkResult.unvisited.length} new profiles`);
-        
+
         // === CASE 1: ALL profiles on this page are visited ===
         if (checkResult.unvisited.length === 0 && profileUrls.length > 0) {
           debugLog(`✅ CASE 1: ALL ${profileUrls.length} profiles already visited - skipping entire page`);
-          
+
           // Mark this page as visited
           const currentPage = getCurrentPageNumber();
           await markPageAsVisited(currentPage);
           debugLog(`✅ Marked page ${currentPage} as visited`);
-          
+
           // Try to go to next page automatically
           const paginationArrows = document.querySelectorAll(".pagination__arrow");
           if (paginationArrows.length >= 3) {
@@ -780,7 +807,7 @@ async function processNextProfile(delayMs) {
               return; // Exit early - don't process individual profiles
             }
           }
-          
+
           // No next page - automation complete
           console.log("=== AUTOMATION COMPLETE ===");
           isIteratingProfiles = false;
@@ -824,7 +851,7 @@ async function processNextProfile(delayMs) {
             // Check if the new page is already visited (gap skip)
             const newCurrentPage = getCurrentPageNumber();
             const combo = getIndustryComboFromURL();
-            
+
             // Check if the new page is already visited (gap skip) using API
             try {
               const progressData = await APIManager.getComboProgress(authUserid, combo);
@@ -873,22 +900,22 @@ async function processNextProfile(delayMs) {
     // Now just check:
     // Case 2: Page visited but this profile not in DB → visit and log
     // Case 3: Page not visited → visit profile normally
-    
+
     const combo = getIndustryComboFromURL();
-    
+
     try {
       // Get combo-progress status
       const progressData = await APIManager.getComboProgress(authUserid, combo);
       const visitedPages = progressData.visited_pages || [];
       const pageVisitedInDB = visitedPages.includes(getCurrentPageNumber());
-      
+
       // Get profile check status
       chrome.storage.local.get(["currentPageVisitedUrls"], async (urlResult) => {
         const visitedUrls = urlResult.currentPageVisitedUrls || [];
         const profileVisitedInDB = visitedUrls.includes(profileUrl);
-        
+
         debugLog(`Profile check for ${profileName}: Page visited=${pageVisitedInDB}, Profile visited=${profileVisitedInDB}`);
-        
+
         // CASE 2: Page visited in DB but this profile NOT in check-profiles 
         // (Possible: new profiles added after page was visited)
         if (pageVisitedInDB && !profileVisitedInDB) {
@@ -896,14 +923,14 @@ async function processNextProfile(delayMs) {
           navigateToProfile(profileLink, profileName, result.delayMs || 1000);
           return;
         }
-        
+
         // CASE 3: Page NOT visited in DB → Visit this profile
         if (!pageVisitedInDB) {
           debugLog(`➕ CASE 3: Page not visited - processing profile: ${profileName}`);
           navigateToProfile(profileLink, profileName, result.delayMs || 1000);
           return;
         }
-        
+
         // If we get here, page was visited and profile is in DB - skip it
         if (profileVisitedInDB) {
           debugLog(`⏭️ Profile already visited - skipping`);
@@ -927,10 +954,10 @@ async function processNextProfile(delayMs) {
 async function navigateToProfile(profileLink, profileName, delayMs) {
   try {
     debugLog(`Navigating to profile: ${profileName}`);
-    
+
     // Add a small delay before clicking to space out requests
     await new Promise(resolve => setTimeout(resolve, getRandomDelay()));
-    
+
     // Click the profile link
     profileLink.click();
     debugLog(`✓ Clicked profile link for ${profileName}`);
@@ -962,7 +989,7 @@ async function handleProfileVisit() {
     // Extract profile data from the page early (works for all cases)
     const profileData = extractProfileDataFromPage();
     const profileUrl = window.location.href;
-    
+
     debugLog("Profile data extracted:", profileData);
 
     // Check connection status - four possible states:
@@ -976,7 +1003,7 @@ async function handleProfileVisit() {
 
     if (connectedElement) {
       debugLog("✅ Already connected - logging with connection_accepted = true");
-      
+
       // Log the existing connection to DB with connection_accepted = true
       let userId = authUserid;
       if (!userId) {
@@ -986,16 +1013,16 @@ async function handleProfileVisit() {
           });
         });
       }
-      
+
       // Add profile URL to the data
       const dataToLog = {
         ...profileData,
         profile_url: profileUrl,
         sent_earlier: true  // Connected profiles are from earlier (historical)
       };
-      
+
       await APIManager.logRequest(userId, dataToLog);
-      
+
       // Also update connection_accepted via API
       try {
         const updateUrl = `http://localhost:3000/api/update-connection-accepted`;
@@ -1012,11 +1039,11 @@ async function handleProfileVisit() {
       } catch (error) {
         debugLog("⚠️ Failed to update connection_accepted:", error.message);
       }
-      
+
       trackProfileVisit('connected');
     } else if (connectionRequested) {
       debugLog("⚠️ Connection already requested - logging existing connection to DB");
-      
+
       // Log the existing connection to DB
       let userId = authUserid;
       if (!userId) {
@@ -1026,14 +1053,14 @@ async function handleProfileVisit() {
           });
         });
       }
-      
+
       // Add profile URL to the data
       const dataToLog = {
         ...profileData,
         profile_url: profileUrl,
         sent_earlier: true  // Already-requested profiles are from earlier (historical)
       };
-      
+
       await APIManager.logRequest(userId, dataToLog);
       debugLog("✅ Existing connection logged to DB");
       trackProfileVisit('already-requested');
@@ -1049,7 +1076,7 @@ async function handleProfileVisit() {
         // Note: trackRequestSent is called inside sendConnectionRequest after extracting profile data
       } else {
         debugLog("ℹ️ No Connect button found - logging as empty profile");
-        
+
         // Even empty profiles should be logged to DB
         let userId = authUserid;
         if (!userId) {
@@ -1059,13 +1086,13 @@ async function handleProfileVisit() {
             });
           });
         }
-        
+
         const dataToLog = {
           ...profileData,
           profile_url: profileUrl,
           sent_earlier: true  // Empty profiles are treated as historical
         };
-        
+
         await APIManager.logRequest(userId, dataToLog);
         debugLog("✅ Empty profile logged to DB");
         trackProfileVisit('empty');
@@ -1254,7 +1281,7 @@ async function automationFlow(targetCount, delayMs) {
     } else {
       console.log("✅ authUserid already set:", authUserid);
     }
-    
+
     // Verify we have authUserid
     if (!authUserid) {
       console.error("❌ Could not extract authUserid from page. Make sure you're logged in and the notification is visible.");
@@ -1359,8 +1386,15 @@ function handlePageReady(eventType) {
   debugLog("Current URL:", window.location.href);
   debugLog("========================================");
 
+  // Stop if 404 page detected
+  if (checkAndHandle404()) {
+    debugLog("Aborting automation due to 404 page.");
+    return;
+  }
+
   // Check storage for automation state
   chrome.storage.local.get(["automationRunning", "isIteratingProfiles", "delayMs", "currentProfileIndex", "pendingSmartResume", "shouldStartAutomation"], (result) => {
+
     debugLog("Storage state retrieved:");
     console.log("  - automationRunning:", result.automationRunning);
     debugLog("  - isIteratingProfiles:", result.isIteratingProfiles);
