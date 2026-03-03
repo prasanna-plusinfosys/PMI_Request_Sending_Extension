@@ -56,8 +56,11 @@ This extension automates the entire workflow while maintaining natural, human-li
 - **Empty Profile Handling** - Identifies profiles without Connect button and skips
 - **Pause Functionality** - Can pause mid-automation and resume exactly where you left off
 - **Error Handling** - Graceful error recovery with detailed console logging
+- **404 Auto-Navigation** - Automatically detects broken links (404 pages) and moves back to search results
+- **Manual Auth ID Fallback** - Professional prompt for User ID if automatic extraction fails
 
 ## Installation
+
 
 1. **Download the Extension**
    - Clone or download this repository
@@ -179,8 +182,12 @@ dailyAnalytics: {
 - `iterateProfiles()` - Loops through profiles on current page
 - `handleProfileVisit()` - Processes individual profile pages
 - `sendConnectionRequest()` - Sends connection request with personalized message
+- `checkAndHandle404()` - Detects broken pages and navigates back
+- `ensureAuthUserId()` - Unified helper to get User ID (Memory → Storage → Prompt)
+- `showAuthIdPrompt()` - UI modal for manual User ID entry
 
 **Smart Resume:**
+
 - `getIndustryComboFromURL()` - Extracts industry filters from URL
 - `getNextUnvisitedPage()` - Finds next unvisited page with gap detection
 - `initDailyTracking()` - Initializes tracking for current combo
@@ -372,7 +379,20 @@ Prevents re-processing already-visited profiles, saving significant time.
 - First 6,244 records: `sent_earlier = false` (fresh/today)
 - Last 156 records: `sent_earlier = true` (historical)
 
+#### 9. Database Integrity Fix (March 2026)
+To prevent record collisions when multiple users visit the same profiles, the database uses a composite unique constraint on `(profile_url, request_sending_user_id)`.
+
+**Schema Update:**
+```sql
+CREATE UNIQUE INDEX unique_profile_user 
+ON connection_requests (profile_url, request_sending_user_id);
+```
+
+**Upsert Logic:**
+The API server uses `ON CONFLICT (profile_url, request_sending_user_id) DO UPDATE` to ensure stats are updated for the correct user-profile pair without creating duplicates.
+
 **Migration Path:**
+
 ```bash
 # Start server
 npm start
@@ -471,7 +491,11 @@ This extension is for personal use to streamline networking on PMI.org. Please u
 - Personalize your connection message template
 - Only connect with people relevant to your network
 
-## Version History
+**v3.0** (2026-03-03)
+- **404 Page Handling**: Automatic detection and back-navigation for broken profile links
+- **Manual Auth ID Prompt**: Professional UI fallback for User ID collection ("Fixes it forever")
+- **Unified Auth Logic**: Shared validation across search and profile pages
+- **DB Integrity**: Composite unique constraint on `(profile_url, request_sending_user_id)`
 
 **v2.0** (2026-02-05)
 - Added smart resume with industry combination tracking
@@ -485,6 +509,4 @@ This extension is for personal use to streamline networking on PMI.org. Please u
 - Start/Pause/Stop controls
 - Daily page tracking
 - Auto-scrolling
-
-<!-- {"Construction/Architecture/Engineering|Mining/Oil/Gas":{"lastVisited":"2026-02-10T06:40:15.031Z","totalRequests":0,"visitedPages":[1,2,3,4,5,6]},"default":{"lastVisited":"2026-02-10T06:37:28.155Z","totalRequests":0,"visitedPages":[]}} -->
 

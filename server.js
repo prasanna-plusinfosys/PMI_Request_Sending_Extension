@@ -99,7 +99,7 @@ app.post('/api/requests', async (req, res) => {
       INSERT INTO connection_requests 
       (request_sending_user_id, profile_name, company, location, certifications, open_to, profile_url, sent_earlier, date_time_of_sending)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
-      ON CONFLICT (profile_url) DO UPDATE SET
+      ON CONFLICT (profile_url,request_sending_user_id) DO UPDATE SET
         request_sent = true,
         sent_earlier = COALESCE(EXCLUDED.sent_earlier, connection_requests.sent_earlier),
         updated_at = CURRENT_TIMESTAMP

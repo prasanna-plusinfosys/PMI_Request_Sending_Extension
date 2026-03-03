@@ -151,6 +151,34 @@ function showAuthIdPrompt() {
 }
 
 
+// ========== ENSURE AUTH USER ID IS AVAILABLE ==========
+async function ensureAuthUserId() {
+  debugLog("Ensuring auth user ID is available...");
+
+  // 1. Check current memory
+  if (authUserid) return authUserid;
+
+  // 2. Try storage
+  const result = await new Promise(r => chrome.storage.local.get(["authUserid"], r));
+  if (result.authUserid) {
+    authUserid = result.authUserid;
+    console.log("✅ Using authUserid from storage:", authUserid);
+    return authUserid;
+  }
+
+  // 3. Try extraction from page
+  console.log("⚠️ authUserid not in storage, extracting from notification...");
+  if (extractAndStoreAuthUserId()) {
+    return authUserid;
+  }
+
+  // 4. Show manual prompt
+  console.log("🚩 authUserid still missing - showing manual prompt");
+  authUserid = await showAuthIdPrompt();
+  return authUserid;
+}
+
+
 // Try to extract on page load
 document.addEventListener('DOMContentLoaded', () => {
   if (!authUserid) {
@@ -631,33 +659,39 @@ async function continueAutomation(targetCount, delayMs) {
   debugLog("Continuing automation after page load...");
   debugLog("Current URL:", window.location.href);
 
-  // Retrieve auth user ID from storage
-  chrome.storage.local.get(["authUserid"], (result) => {
-    debugLog("Auth user ID from storage:", result.authUserid);
+  // Ensure auth user ID is available
+  const userId = await ensureAuthUserId();
 
-    // Check which page we're on and continue accordingly
-    if (window.location.href.includes("community.pmi.org/profile")) {
-      debugLog("On community profile page");
+  if (!userId) {
+    console.error("❌ Automation aborted: authUserid is required.");
+    return;
+  }
 
-      // Extract current profile user ID from URL
-      const match = window.location.href.match(/\/profile\/([^\/]+)/);
-      const currentProfileId = match ? match[1] : null;
-      debugLog("Current profile ID:", currentProfileId);
-      debugLog("Auth user ID:", result.authUserid);
+  debugLog("Auth user ID confirmed:", userId);
 
-      // Only proceed with connections tab steps if this is the auth user's profile
-      if (currentProfileId === result.authUserid) {
-        debugLog("✓ This is the auth user's profile - proceeding with steps");
-        handleProfileAutomation(targetCount, delayMs);
-      } else {
-        debugLog("✗ This is NOT the auth user's profile - skipping connection steps");
-      }
-    } else if (window.location.href.includes("community.pmi.org/peopleSearch")) {
-      debugLog("On peopleSearch page - proceeding to select industries");
-      handlePeopleSearchAutomation(targetCount, delayMs);
+  // Check which page we're on and continue accordingly
+  if (window.location.href.includes("community.pmi.org/profile")) {
+    debugLog("On community profile page");
+
+    // Extract current profile user ID from URL
+    const match = window.location.href.match(/\/profile\/([^\/]+)/);
+    const currentProfileId = match ? match[1] : null;
+    debugLog("Current profile ID:", currentProfileId);
+    debugLog("Auth user ID:", userId);
+
+    // Only proceed with connections tab steps if this is the auth user's profile
+    if (currentProfileId === userId) {
+      debugLog("✓ This is the auth user's profile - proceeding with steps");
+      handleProfileAutomation(targetCount, delayMs);
+    } else {
+      debugLog("✗ This is NOT the auth user's profile - skipping connection steps");
     }
-  });
+  } else if (window.location.href.includes("community.pmi.org/peopleSearch")) {
+    debugLog("On peopleSearch page - proceeding to select industries");
+    handlePeopleSearchAutomation(targetCount, delayMs);
+  }
 }
+
 
 // Handle automation on profile page
 async function handleProfileAutomation(targetCount, delayMs) {
@@ -1361,35 +1395,14 @@ async function automationFlow(targetCount, delayMs) {
     debugLog("Current URL:", window.location.href);
 
     // Step 0: Ensure auth user ID is available
-    debugLog("Step 0: Ensuring auth user ID is extracted...");
+    debugLog("Step 0: Ensuring auth user ID is available...");
+    const userId = await ensureAuthUserId();
 
-    // 1. Check current memory
-    if (!authUserid) {
-      // 2. Try storage
-      const storageResult = await new Promise(r => chrome.storage.local.get(["authUserid"], r));
-      if (storageResult.authUserid) {
-        authUserid = storageResult.authUserid;
-        console.log("✅ Using authUserid from storage:", authUserid);
-      }
-    }
-
-    // 3. Try extraction from page if still null
-    if (!authUserid) {
-      console.log("⚠️ authUserid not in storage, extracting from notification...");
-      extractAndStoreAuthUserId();
-    }
-
-    // 4. Show prompt if still null
-    if (!authUserid) {
-      console.log("🚩 authUserid still missing - showing manual prompt");
-      authUserid = await showAuthIdPrompt();
-    }
-
-    // Final verification
-    if (!authUserid) {
+    if (!userId) {
       console.error("❌ Automation aborted: authUserid is required.");
       return;
     }
+
 
 
     // Step 1: Click on profile name (span with id "profileName")
