@@ -7,16 +7,38 @@ console.log("Content script loaded");
 debugLog("Current URL:", window.location.href);
 
 // ========== 404 PAGE HANDLING ==========
-function checkAndHandle404() {
+function checkAndHandle404(providedIsIterating = null, providedIndex = null) {
   const is404Url = window.location.href.toLowerCase().includes('community.pmi.org/404');
-
+  
   // Also check for the specific 404 element provided by the user
   const subhead = document.querySelector('h2.subhead1');
   const has404Text = subhead && subhead.textContent.includes('The page you are looking for cannot be found.');
-
+  
   if (is404Url || has404Text) {
-    console.log("🚩 404 Page detected! Going back to previous page...");
-    window.history.back();
+    console.log("🚩 404 Page detected!");
+
+    const performBack = (isIterating, index) => {
+      if (isIterating) {
+        const nextIndex = (index || 0) + 1;
+        console.log(`⏭️ 404 detected during iteration! Incrementing index to ${nextIndex} and going back...`);
+        chrome.storage.local.set({ currentProfileIndex: nextIndex }, () => {
+          console.log("Counter incremented. Navigating back.");
+          window.history.back();
+        });
+      } else {
+        console.log("Going back to previous page...");
+        window.history.back();
+      }
+    };
+
+    if (providedIsIterating !== null) {
+      performBack(providedIsIterating, providedIndex);
+    } else {
+      // Fetch from storage if state isn't passed in (e.g. at top level)
+      chrome.storage.local.get(["isIteratingProfiles", "currentProfileIndex"], (result) => {
+        performBack(result.isIteratingProfiles, result.currentProfileIndex);
+      });
+    }
     return true;
   }
   return false;
@@ -1502,14 +1524,14 @@ function handlePageReady(eventType) {
   debugLog("Current URL:", window.location.href);
   debugLog("========================================");
 
-  // Stop if 404 page detected
-  if (checkAndHandle404()) {
-    debugLog("Aborting automation due to 404 page.");
-    return;
-  }
-
   // Check storage for automation state
   chrome.storage.local.get(["automationRunning", "isIteratingProfiles", "delayMs", "currentProfileIndex", "pendingSmartResume", "shouldStartAutomation"], (result) => {
+
+    // Stop and handle if 404 page detected
+    if (checkAndHandle404(result.isIteratingProfiles, result.currentProfileIndex)) {
+      debugLog("Aborting automation flow due to 404 page.");
+      return;
+    }
 
     debugLog("Storage state retrieved:");
     console.log("  - automationRunning:", result.automationRunning);
